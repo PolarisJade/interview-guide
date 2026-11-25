@@ -2,6 +2,7 @@ package god.ig.modules.resume.service;
 
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
+import god.ig.infrastructure.file.FileStorageService;
 import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.repository.ResumeRepository;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,7 @@ public class ResumeDeleteService {
 
     private final ResumeRepository resumeRepository;
     private final ResumePersistenceService resumePersistenceService;
+    private final FileStorageService fileStorageService;
 
     /**
      * 删除简历
@@ -31,8 +33,14 @@ public class ResumeDeleteService {
         ResumeEntity resume = resumeRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND));
 
-        // 1. 删除存储的文件（FileStorageService 已内置存在性检查）
-        // 2. 删除面试会话（会自动删除面试答案）
+        // 1. 删除存储的文件（FileStorageService 已内置空键检查）
+        try {
+            fileStorageService.deleteResume(resume.getStorageKey());
+        } catch (Exception e) {
+            log.warn("删除存储文件失败，继续删除数据库记录: {}", e.getMessage());
+        }
+
+        //TODO 2. 删除面试会话记录
 
         // 3. 删除数据库记录（包括分析记录）
         resumePersistenceService.deleteResume(id);

@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
  */
 public record ResumeListItemVO(
         Long id,
-        String originalFilename,
+        String filename,
         Long fileSize,
         LocalDateTime uploadedAt,
         Integer accessCount,

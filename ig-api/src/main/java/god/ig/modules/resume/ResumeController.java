@@ -8,16 +8,23 @@ import god.ig.modules.resume.service.ResumeDeleteService;
 import god.ig.modules.resume.service.ResumeHistoryService;
 import god.ig.modules.resume.service.ResumeUploadService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
 
+@Slf4j
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/resume")
+@RequestMapping("/api/resumes")
 public class ResumeController {
 
     private final ResumeUploadService resumeUploadService;
@@ -56,5 +63,24 @@ public class ResumeController {
     public Result<Void> deleteResume(@PathVariable Long id) {
         resumeDeleteService.deleteResume(id);
         return Result.success();
+    }
+
+    /**
+     * 导出简历分析报告为PDF
+     */
+    @GetMapping("/{id}/export")
+    public ResponseEntity<byte[]> exportAnalysisPdf(@PathVariable Long id) {
+        try {
+            ResumeHistoryService.ExportResult result = resumeHistoryService.exportAnalysisPdf(id);
+            String filename = URLEncoder.encode(result.filename(), StandardCharsets.UTF_8);
+
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment, filename*=UTF-8''" + filename)
+                    .contentType(MediaType.APPLICATION_PDF)
+                    .body(result.pdfBytes());
+        } catch (Exception e) {
+            log.error("导出PDF失败：resumeId={}", id, e);
+            return ResponseEntity.internalServerError().build();
+        }
     }
 }

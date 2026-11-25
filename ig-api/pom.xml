@@ -22,6 +22,7 @@
         <redisson.version>4.0.0</redisson.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <tika.version>2.9.2</tika.version>
+        <s3.version>2.29.51</s3.version>
     </properties>
 
     <dependencyManagement>
@@ -107,6 +108,28 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- AWS s3 SDK 对象存储工具包 -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${s3.version}</version>
+        </dependency>
+
+        <!-- pinyin4j 汉字转拼音工具包-->
+        <dependency>
+            <groupId>com.belerweb</groupId>
+            <artifactId>pinyin4j</artifactId>
+            <version>2.5.0</version>
+        </dependency>
+
+        <!-- iText 8 PDF 导出 -->
+        <dependency>
+            <groupId>com.itextpdf</groupId>
+            <artifactId>itext-core</artifactId>
+            <version>8.0.5</version>
+        </dependency>
+
+        <!-- tika -->
         <dependency>
             <groupId>org.apache.tika</groupId>
             <artifactId>tika-core</artifactId>
@@ -114,7 +137,7 @@
         </dependency>
         <dependency>
             <groupId>org.apache.tika</groupId>
-            <artifactId>tika-parsers</artifactId>
+            <artifactId>tika-parsers-standard-package</artifactId>
             <version>${tika.version}</version>
         </dependency>
 
