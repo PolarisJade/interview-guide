@@ -2,6 +2,7 @@ package god.ig.modules.resume.service;
 
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
+import god.ig.common.model.AsyncTaskStatus;
 import god.ig.infrastructure.mapper.ResumeMapper;
 import god.ig.modules.interview.model.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeAnalysisEntity;
@@ -16,7 +17,9 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -66,6 +69,26 @@ public class ResumePersistenceService {
     }
 
     /**
+     * 锁定简历行并校验当前执行代次后保存分析，防止超时回收后的旧消费者落库。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void saveAnalysisIfOwned(Long resumeId, String attemptId, ResumeAnalysisResponse analysis) {
+        // 悲观锁锁定这行简历，保证"校验状态 + 写结果"原子
+        ResumeEntity resume = resumeRepository.findByIdForUpdate(resumeId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND, "简历不存在"));
+
+        // 校验当前执行代次：只有"状态仍是 PROCESSING 且 attemptId 匹配"才允许落库
+        if (resume.getAnalyzeStatus() != AsyncTaskStatus.PROCESSING
+                || !Objects.equals(resume.getAnalyzeAttemptId(), attemptId)) {
+            throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析任务执行权已失效");
+        }
+
+        resume.setAnalyzeUpdatedAt(LocalDateTime.now());
+        resumeRepository.save(resume);
+        saveAnalysisInternal(resume, analysis);
+    }
+
+    /**
      * 获取简历的所有评测记录
      */
     public List<ResumeAnalysisEntity> findAnalysesByResumeId(Long resumeId) {
@@ -112,6 +135,35 @@ public class ResumePersistenceService {
         } catch (JacksonException e) {
             log.error("反序列化评测结果失败：{}", e.getMessage());
             throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "获取测评结果失败");
+        }
+    }
+
+    /**
+     * 回填简历正文（独立短事务，供 Stream 消费者从 MinIO 恢复文本后使用）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateResumeText(Long resumeId, String resumeText) {
+        ResumeEntity resume = resumeRepository.findById(resumeId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND, "简历不存在"));
+        resume.setResumeText(resumeText);
+        resumeRepository.save(resume);
+    }
+
+    private void saveAnalysisInternal(ResumeEntity resume, ResumeAnalysisResponse analysis) {
+        try {
+            // 使用MapStruct 映射基础字段
+            ResumeAnalysisEntity entity = resumeMapper.toAnalysisEntity(analysis);
+            entity.setResume(resume);
+
+            //JSON 字段需手动序列化
+            entity.setStrengthsJson(objectMapper.writeValueAsString(analysis.strengths()));
+            entity.setSuggestionsJson(objectMapper.writeValueAsString(analysis.suggestions()));
+
+            ResumeAnalysisEntity saved = resumeAnalysisRepository.save(entity);
+            log.info("简历测评结果已保存：analysisId={}, resumeId={}, score={}", saved.getId(), resume.getId(), analysis.overallScore());
+        } catch (JacksonException e) {
+            log.error("序列化评测结果失败：{}", e.getMessage(), e);
+            throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "保存测评结果失败");
         }
     }
 }

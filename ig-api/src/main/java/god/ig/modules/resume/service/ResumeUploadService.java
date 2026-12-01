@@ -3,21 +3,21 @@ package god.ig.modules.resume.service;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.common.model.AsyncTaskStatus;
+import god.ig.common.transaction.TransactionalExecutor;
 import god.ig.infrastructure.file.FileStorageService;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
-import god.ig.modules.resume.model.ResumeAnalysisEntity;
+import god.ig.modules.resume.listener.AnalyzeStreamProducer;
 import god.ig.modules.resume.model.ResumeEntity;
-import god.ig.modules.resume.repository.ResumeAnalysisRepository;
 import god.ig.modules.resume.repository.ResumeRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.Map;
 
 /**
  * 简历上传服务
@@ -30,13 +30,14 @@ import java.security.NoSuchAlgorithmException;
 public class ResumeUploadService {
 
     private final ResumeRepository resumeRepository;
-    private final ResumeAnalysisRepository resumeAnalysisRepository;
     
     private final ResumeParseService resumeParseService;
     private final FileStorageService fileStorageService;
-    private final ResumeGradingService resumeGradingService;
-    
-    private final ObjectMapper objectMapper;
+    private final ResumePersistenceService resumePersistenceService;
+
+    private final AnalyzeStreamProducer analyzeStreamProducer;
+    private final TransactionalExecutor transactionalExecutor;
+
 
     /**
      * 上传并分析简历（异步）
@@ -44,7 +45,9 @@ public class ResumeUploadService {
      * @param file 简历文件
      * @return 上传结果（分析将异步进行）
      */
-    public ResumeEntity uploadAndAnalyze(MultipartFile file) throws NoSuchAlgorithmException, IOException {
+    public Map<String, Object> uploadAndAnalyze(MultipartFile file) throws NoSuchAlgorithmException, IOException {
+        long startTime = System.currentTimeMillis();
+
         String originalFilename = file.getOriginalFilename();
         long fileSize = file.getSize();
         log.info("收到简历上传请求: {}, 大小: {} bytes ({}), 上传开始处理",
@@ -82,36 +85,63 @@ public class ResumeUploadService {
         entity.setResumeText(resumeText);
         entity.setStorageKey(storageKey);
         entity.setStorageUrl(storageUrl);
-
+        entity.setAnalyzeStatus(AsyncTaskStatus.PENDING);
+        entity.setUploadedAt(LocalDateTime.now());
         entity = resumeRepository.save(entity);
 
-        // 2. 同步调用 AI 分析
-        ResumeAnalysisResponse analysis = resumeGradingService.analyzeResume(resumeText);
+        // 把分析任务发送到 redis stream 进行AI异步分析
+        boolean enqueueAccepted = analyzeStreamProducer.sendAnalyzeTask(entity.getId());
 
-// 3. 把分析结果写入 resume_analyses 表
-        ResumeAnalysisEntity analysisEntity = new ResumeAnalysisEntity();
-        analysisEntity.setResume(entity);                 // 关联简历
-        analysisEntity.setOverallScore(analysis.overallScore());
-        analysisEntity.setContentScore(analysis.scoreDetail().contentScore());
-        analysisEntity.setStructureScore(analysis.scoreDetail().structureScore());
-        analysisEntity.setSkillMatchScore(analysis.scoreDetail().skillMatchScore());
-        analysisEntity.setExpressionScore(analysis.scoreDetail().expressionScore());
-        analysisEntity.setProjectScore(analysis.scoreDetail().projectScore());
-        analysisEntity.setSummary(analysis.summary());
-        analysisEntity.setStrengthsJson(objectMapper.writeValueAsString(analysis.strengths()));
-        analysisEntity.setSuggestionsJson(objectMapper.writeValueAsString(analysis.suggestions()));
-        resumeAnalysisRepository.save(analysisEntity);
+        long totalTime = System.currentTimeMillis() - startTime;
+        log.info("简历上传处理完成：{}， resumeId={} - 总耗时：{}ms (解析+存储+入库)", originalFilename, entity.getId(), totalTime);
 
-// 4. 更新简历状态为 COMPLETED
-        entity.setAnalyzeStatus(AsyncTaskStatus.COMPLETED);
-        resumeRepository.save(entity);
+        // 返回结果：状态与数据库真实状态一致，投递失败不伪装成 PENDING
+        return Map.of(
+                "resume", Map.of(
+                        "id", entity.getId(),
+                        "filename", entity.getOriginalFilename(),
+                        "analyzeStatus", enqueueAccepted ? AsyncTaskStatus.PENDING.name() : AsyncTaskStatus.FAILED.name()
+                ),
+                "storage", Map.of(
+                        "fileKey", storageKey,
+                        "fileUrl", storageUrl,
+                        "resumeId", entity.getId()
+                ),
+                "enqueueAccepted", enqueueAccepted,
+                "message", enqueueAccepted ? "" : "简历已保存，但分析任务投递失败，请稍后重试",
+                "duplicate", false
+        );
+    }
 
-        return entity;
-        //1. 验证文件
+    /**
+     * 重新分析简历（手动重试）
+     * 只投递简历 ID，正文以数据库实体为事实来源；
+     * 历史正文为空时由消费者从 MinIO 恢复并回填
+     *
+     * @param resumeId 简历ID
+     */
+    public void reanalyze(Long resumeId) {
+        log.info("开始重新分析简历：resumeId={}", resumeId);
 
-        //2. 验证文件类型
+        // 开启事务重置简历状态
+        transactionalExecutor.run(() -> {
+            ResumeEntity resume = resumeRepository.findById(resumeId).orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND, "简历不存在"));
+            resume.setAnalyzeStatus(AsyncTaskStatus.PENDING);
+            resume.setAnalyzeError(null);
+            resume.setAnalyzeAttemptId(null);
+            resume.setAnalyzeUpdatedAt(LocalDateTime.now());
+            resumeRepository.save(resume);
+        });
 
+        // 手动重试清零自动恢复计数
+        resumeRepository.resetAnalyzeRecoveryCount(resumeId);
 
+        // 事务提交后再发送分析任务到Stream；投递失败必须让调用方感知
+        if (!analyzeStreamProducer.sendAnalyzeTask(resumeId)) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务投递失败，请稍后重试");
+        }
+
+        log.info("重新分析任务已经发送：resumeId={}", resumeId);
     }
 
     /**

@@ -2,24 +2,23 @@ package god.ig.modules.resume;
 
 import god.ig.common.result.Result;
 import god.ig.modules.resume.model.ResumeDetailVO;
-import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.model.ResumeListItemVO;
 import god.ig.modules.resume.service.ResumeDeleteService;
 import god.ig.modules.resume.service.ResumeHistoryService;
 import god.ig.modules.resume.service.ResumeUploadService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpHeaders;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @RestController
@@ -32,8 +31,13 @@ public class ResumeController {
     private final ResumeDeleteService resumeDeleteService;
 
     @PostMapping("upload")
-    public Result<ResumeEntity> upload(@RequestParam("file")MultipartFile file) throws NoSuchAlgorithmException, IOException {
-        return Result.success(resumeUploadService.uploadAndAnalyze(file));
+    public Result<Map<String, Object>> upload(@RequestParam("file")MultipartFile file) throws NoSuchAlgorithmException, IOException {
+        Map<String, Object> result = resumeUploadService.uploadAndAnalyze(file);
+        boolean duplicate = (Boolean) result.get("duplicate");
+        if (duplicate) {
+            return Result.success("检测到相同简历，已返回历史分析结果",result);
+        }
+        return Result.success(result);
     }
 
     /**
@@ -72,15 +76,30 @@ public class ResumeController {
     public ResponseEntity<byte[]> exportAnalysisPdf(@PathVariable Long id) {
         try {
             ResumeHistoryService.ExportResult result = resumeHistoryService.exportAnalysisPdf(id);
-            String filename = URLEncoder.encode(result.filename(), StandardCharsets.UTF_8);
+            ContentDisposition disposition = ContentDisposition.attachment()
+                    .filename(result.filename(), StandardCharsets.UTF_8)
+                    .build();
 
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment, filename*=UTF-8''" + filename)
+                    .headers(headers -> headers.setContentDisposition(disposition))
                     .contentType(MediaType.APPLICATION_PDF)
                     .body(result.pdfBytes());
         } catch (Exception e) {
             log.error("导出PDF失败：resumeId={}", id, e);
             return ResponseEntity.internalServerError().build();
         }
+    }
+
+    /**
+     * 重新分析简历（手动重试）
+     * 用于分析失败后的重试
+     *
+     * @param id 简历ID
+     * @return 结果
+     */
+    @PostMapping("/{id}/reanalyze")
+    public Result<Void> reanalyze(@PathVariable Long id) {
+        resumeUploadService.reanalyze(id);
+        return Result.success(null);
     }
 }

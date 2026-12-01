@@ -1,0 +1,90 @@
+package god.ig.common.constant;
+
+/**
+ * 异步任务 Redis Stream 通用常量
+ * 包含知识库向量化和简历分析两个异步任务的配置
+ */
+public final class AsyncTaskStreamConstants {
+
+    // 私有构造函数，防止实例化
+    private AsyncTaskStreamConstants() {}
+
+    // ========== 通用消息字段 ==========
+    public final static class CommonFields {
+
+        /**
+         * 重试次数字段
+         */
+        public static final String FIELD_RETRY_COUNT = "retryCount";
+
+        private CommonFields() {}
+    }
+
+    // ========== 通用消费者配置 ==========
+    public final static class CommonConsumer{
+
+        /**
+         * 最大重试次数
+         */
+        public static final int MAX_RETRY_COUNT = 3;
+
+        /**
+         * Pending 消息空闲超过该时间后允许被当前消费者认领（毫秒）
+         */
+        public static final long PENDING_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
+        /**
+         * Stream 最大长度（自动裁剪旧消息，防止无限增长）
+         */
+        public static final int STREAM_MAX_LEN = 1000;
+
+        /**
+         * 每次拉取的消息批次大小
+         */
+        public static final int BATCH_SIZE = 10;
+
+        /**
+         * 消费者轮询间隔（毫秒）
+         */
+        public static final long POLL_INTERVAL_MS = 1000;
+
+        /**
+         * 每轮最多回收的 pending 消息数
+         */
+        public static final int PENDING_CLAIM_BATCH_SIZE = 10;
+
+        private CommonConsumer() {}
+    }
+
+
+
+
+
+    // ========== 简历分析 Stream 配置 ==========
+    public final static class ResumeAnalyze{
+
+        /**
+         * 简历分析 Stream Key
+         */
+        public static final String RESUME_ANALYZE_STREAM_KEY = "resume:analyze:stream";
+
+        /**
+         * 简历分析 Consumer Group 名称
+         */
+        public static final String RESUME_ANALYZE_GROUP_NAME = "resume-analyze-group";
+
+        /**
+         * 简历分析 Consumer 名称前缀
+         */
+        public static final String RESUME_ANALYZE_CONSUMER_PREFIX = "resume-analyze-consumer-";
+
+        /**
+         * 简历ID字段
+         */
+        public static final String FIELD_RESUME_ID = "resumeId";
+
+        private ResumeAnalyze() {}
+    }
+
+
+}

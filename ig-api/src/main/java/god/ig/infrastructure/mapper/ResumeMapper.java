@@ -5,6 +5,7 @@ import god.ig.modules.resume.model.ResumeAnalysisEntity;
 import god.ig.modules.resume.model.ResumeDetailVO;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.Named;
 import org.mapstruct.ReportingPolicy;
 
 import java.util.List;
@@ -18,6 +19,11 @@ import java.util.function.Function;
  */
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE)
 public interface ResumeMapper {
+
+    @Named("nullToZero")
+    default int nullToZero(Integer value) {
+        return value == null ? 0 : value;
+    }
 
     /**
      * 批量转换（需要在 Service 层处理 JSON）
@@ -57,4 +63,23 @@ public interface ResumeMapper {
     @Mapping(target = "expressionScore", source = "expressionScore", qualifiedByName = "nullToZero")
     @Mapping(target = "projectScore", source = "projectScore", qualifiedByName = "nullToZero")
     ResumeAnalysisResponse.ScoreDetail toScoreDetail(ResumeAnalysisEntity entity);
+
+
+    // ========== ResumeAnalysisEntity 创建映射 ==========
+
+    /**
+     * 从 ResumeAnalysisResponse 创建 ResumeAnalysisEntity
+     * 注意：JSON 字段和 Resume 关联需要在 Service 层设置
+     */
+    @Mapping(target = "id", ignore = true)
+    @Mapping(target = "resume", ignore = true)
+    @Mapping(target = "strengthsJson", ignore = true)
+    @Mapping(target = "suggestionsJson", ignore = true)
+    @Mapping(target = "analyzedAt", ignore = true)
+    @Mapping(target = "contentScore", source = "scoreDetail.contentScore")
+    @Mapping(target = "structureScore", source = "scoreDetail.structureScore")
+    @Mapping(target = "skillMatchScore", source = "scoreDetail.skillMatchScore")
+    @Mapping(target = "expressionScore", source = "scoreDetail.expressionScore")
+    @Mapping(target = "projectScore", source = "scoreDetail.projectScore")
+    ResumeAnalysisEntity toAnalysisEntity(ResumeAnalysisResponse response);
 }

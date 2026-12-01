@@ -1,6 +1,7 @@
 package god.ig.modules.resume.service;
 
 import god.ig.infrastructure.file.DocumentParseService;
+import god.ig.infrastructure.file.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -16,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ResumeParseService {
 
     private final DocumentParseService documentParseService;
+    private final FileStorageService fileStorageService;
 
     /**
      * 解析上传的简历文件，提取文本内容
@@ -26,5 +28,17 @@ public class ResumeParseService {
     public String parseResume(MultipartFile file) {
         log.info("开始解析简历文件: {}", file.getOriginalFilename());
         return documentParseService.parseContent(file);
+    }
+
+    /**
+     * 从存储下载文件并解析内容
+     *
+     * @param storageKey       存储键
+     * @param originalFilename 原始文件名
+     * @return 提取的文本内容
+     */
+    public String downloadAndParseContent(String storageKey, String originalFilename) {
+        log.info("从存储下载并解析简历文件：{}", originalFilename);
+        return documentParseService.downloadAndParseContent(fileStorageService, storageKey, originalFilename);
     }
 }

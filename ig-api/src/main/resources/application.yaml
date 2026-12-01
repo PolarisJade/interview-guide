@@ -48,4 +48,15 @@ app:
   ai:
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: ${ig.app.ai.api-key:}
-    model: qwen3.8-flash
+    model: deepseek-v4.1-flash-1017
+
+  async:
+    recovery:   # recovery: 恢复
+      resume-analyze:
+        enabled: true
+        pending-threshold: 10m    # threshold：阈值
+        processing-threshold: 15m    # threshold：阈值
+        interval-ms: 60000    # interval-ms：间隔时间
+        batch-size: 10    # batch-size：批次大小
+        max-recovery-count: 3
+
