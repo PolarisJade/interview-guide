@@ -30,6 +30,11 @@ public interface ResumeRepository extends JpaRepository<ResumeEntity, Long> {
     int failAnalyzeIfPending(@Param("id") Long id, @Param("error") String error,
                              @Param("now") LocalDateTime now);
 
+    /**
+     * 根据文件哈希查找简历（用于去重）
+     */
+    Optional<ResumeEntity> findByFileHash(String fileHash);     //JPA会根据方法名自动推断SQL语句
+
     // ========== P1-07 条件状态更新（终态不被覆盖，多实例安全） ==========
 
     /** PENDING → PROCESSING 条件领取，返回是否领取成功 */

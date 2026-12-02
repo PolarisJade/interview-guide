@@ -84,4 +84,9 @@ public class ResumeEntity {
         lastAccessedAt = LocalDateTime.now();
         accessCount = 1;
     }
+
+    public void incrementAccessCount() {
+        this.accessCount++;
+        this.lastAccessedAt = LocalDateTime.now();
+    }
 }

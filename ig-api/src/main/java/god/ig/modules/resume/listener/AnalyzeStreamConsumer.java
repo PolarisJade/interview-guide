@@ -138,6 +138,11 @@ public class AnalyzeStreamConsumer extends AbstractStreamConsumer<AnalyzeStreamC
 
         // LLM 分析完成心跳（单次外部调用，无循环：分析超时必须小于PROCESSING 阈值）
         heartbeat(payload);
+        ResumeEntity latestResume = resumeRepository.findById(resumeId).orElse(null);
+        if (latestResume == null) {
+            log.warn("简历在分析期间被删除，跳过保存结果：resumeId={}", resumeId);
+            return;
+        }
 
         persistenceService.saveAnalysisIfOwned(resumeId, payload.getAttemptId(), analysis);
     }

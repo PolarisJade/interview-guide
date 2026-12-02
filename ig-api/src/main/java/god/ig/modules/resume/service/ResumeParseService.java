@@ -1,5 +1,6 @@
 package god.ig.modules.resume.service;
 
+import god.ig.infrastructure.file.ContentTypeDetectionService;
 import god.ig.infrastructure.file.DocumentParseService;
 import god.ig.infrastructure.file.FileStorageService;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,7 @@ public class ResumeParseService {
 
     private final DocumentParseService documentParseService;
     private final FileStorageService fileStorageService;
+    private final ContentTypeDetectionService contentTypeDetectionService;
 
     /**
      * 解析上传的简历文件，提取文本内容
@@ -40,5 +42,12 @@ public class ResumeParseService {
     public String downloadAndParseContent(String storageKey, String originalFilename) {
         log.info("从存储下载并解析简历文件：{}", originalFilename);
         return documentParseService.downloadAndParseContent(fileStorageService, storageKey, originalFilename);
+    }
+
+    /**
+     * 检测文件的MIME类型
+     */
+    public String detectContentType(MultipartFile file) {
+        return contentTypeDetectionService.detectContentType(file);
     }
 }

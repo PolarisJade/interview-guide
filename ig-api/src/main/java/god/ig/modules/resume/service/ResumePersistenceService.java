@@ -3,6 +3,7 @@ package god.ig.modules.resume.service;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.common.model.AsyncTaskStatus;
+import god.ig.infrastructure.file.FileHashService;
 import god.ig.infrastructure.mapper.ResumeMapper;
 import god.ig.modules.interview.model.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeAnalysisEntity;
@@ -13,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -33,6 +35,8 @@ public class ResumePersistenceService {
 
     private final ObjectMapper objectMapper;
     private final ResumeMapper resumeMapper;
+
+    private final FileHashService fileHashService;
 
     private final ResumeRepository resumeRepository;
     private final ResumeAnalysisRepository resumeAnalysisRepository;
@@ -147,6 +151,58 @@ public class ResumePersistenceService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESUME_NOT_FOUND, "简历不存在"));
         resume.setResumeText(resumeText);
         resumeRepository.save(resume);
+    }
+
+    /**
+     * 检查简历是否已存在（基于文件内容hash）
+     *
+     * @param file 上传的文件
+     * @return 如果存在返回已有的简历实体，否则返回空
+     */
+    public Optional<ResumeEntity> findExistingResume(MultipartFile file) {
+        try {
+            String fileHash = fileHashService.calculateHash(file);
+            Optional<ResumeEntity> existing = resumeRepository.findByFileHash(fileHash);
+
+            if (existing.isPresent()) {
+                log.info("检测到重复简历：hash={}", fileHash);
+                ResumeEntity resume = existing.get();
+                resume.incrementAccessCount();  // 简历访问次数加1
+                resumeRepository.save(resume);
+            }
+            return existing;
+        } catch (Exception e) {
+            log.error("检查简历重复时出错：{}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 保存新简历
+     */
+    public ResumeEntity saveResume(MultipartFile file, String resumeText, String storageKey, String storageUrl) {
+        try {
+            String fileHash = fileHashService.calculateHash(file);
+
+            ResumeEntity resume = new ResumeEntity();
+            resume.setFileHash(fileHash);
+            resume.setOriginalFilename(file.getOriginalFilename());
+            resume.setFileSize(file.getSize());
+            resume.setContentType(file.getContentType());
+            resume.setStorageKey(storageKey);
+            resume.setStorageUrl(storageUrl);
+            resume.setResumeText(resumeText);
+
+            //进展时间初始化：NULL 会被 stale 扫描的阈值比较排除
+            resume.setAnalyzeUpdatedAt(LocalDateTime.now());
+
+            ResumeEntity saved = resumeRepository.save(resume);
+            log.info("简历已保存：id={}, hash={}", saved.getId(), fileHash);
+            return saved;
+        } catch (Exception e) {
+            log.error("保存简历失败：{}", e.getMessage(), e);
+            throw new BusinessException(ErrorCode.RESUME_UPLOAD_FAILED, "保存建立失败");
+        }
     }
 
     private void saveAnalysisInternal(ResumeEntity resume, ResumeAnalysisResponse analysis) {

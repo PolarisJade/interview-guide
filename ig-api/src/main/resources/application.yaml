@@ -37,6 +37,18 @@ spring:
       database: 0
 
 app:
+  resume:
+    allowed-types:
+      - application/pdf
+      - application/msword
+      - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      - text/plain
+
+  document-parse:
+    timeout: 2m
+    pool-size: 2
+    queue-capacity: 20
+
   storage:
     endpoint: ${ig.app.storage.endpoint:http://localhost:9000}
     access-key: ${ig.app.storage.access-key:minioadmin}
