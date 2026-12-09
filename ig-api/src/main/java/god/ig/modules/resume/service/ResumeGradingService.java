@@ -1,11 +1,13 @@
 package god.ig.modules.resume.service;
 
+import god.ig.common.ai.LlmProviderRegistry;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.modules.interview.model.ResumeAnalysisResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
@@ -20,7 +22,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ResumeGradingService {
 
-    private final OpenAiChatModel chatModel;          // 你的 ChatModel Bean
+    private final LlmProviderRegistry llmProviderRegistry;          // 你的 ChatModel Bean
     private final ObjectMapper objectMapper;          // Jackson，Spring Boot 自动提供
 
     // 中间DTO用于接收AI响应
@@ -44,7 +46,8 @@ public class ResumeGradingService {
 
         try {
             String prompt = buildPrompt(resumeText);
-            String aiResponse = chatModel.call(prompt);
+            ChatClient chatClient = llmProviderRegistry.getDefaultChatClient();
+            String aiResponse = chatClient.prompt().messages(new UserMessage(prompt)).call().content();
             log.debug("AI 原始返回: {}", aiResponse);
 
             String json = extractJson(aiResponse);
