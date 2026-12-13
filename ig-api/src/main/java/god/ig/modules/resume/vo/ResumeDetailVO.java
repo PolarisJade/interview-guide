@@ -1,4 +1,4 @@
-package god.ig.modules.resume.model;
+package god.ig.modules.resume.vo;
 
 import god.ig.common.model.AsyncTaskStatus;
 import god.ig.modules.interview.model.InterviewHistoryItemVO;

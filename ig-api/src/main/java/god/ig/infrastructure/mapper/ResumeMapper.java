@@ -2,7 +2,7 @@ package god.ig.infrastructure.mapper;
 
 import god.ig.modules.interview.model.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeAnalysisEntity;
-import god.ig.modules.resume.model.ResumeDetailVO;
+import god.ig.modules.resume.vo.ResumeDetailVO;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.Named;

@@ -5,10 +5,14 @@ import god.ig.common.config.LlmProviderProperties;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.modules.llmprovider.model.LlmGlobalSettingEntity;
+import god.ig.modules.llmprovider.model.LlmProviderEntity;
 import god.ig.modules.llmprovider.repository.LlmGlobalSettingRepository;
+import god.ig.modules.llmprovider.repository.LlmProviderRepository;
+import god.ig.modules.llmprovider.service.ApiKeyEncryptionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
@@ -24,10 +28,26 @@ import java.util.concurrent.ConcurrentHashMap;
 public class LlmProviderRegistry {
 
     private final LlmGlobalSettingRepository globalSettingRepository;
+    private final LlmProviderRepository llmProviderRepository;
+
+    private final ApiKeyEncryptionService encryptionService;
 
     private final LlmProviderProperties properties;
     private final Map<String, ChatClient> clientCache = new ConcurrentHashMap<>();
     private final Map<String, OpenAiChatModel> chatModelCache = new ConcurrentHashMap<>();
+    private final Map<String, EmbeddingModel> embeddingModelCache = new ConcurrentHashMap<>();
+
+
+    /**
+     * 清空缓存，重新加载所有 provider。
+     */
+    public void reload() {
+        int size = clientCache.size() + chatModelCache.size() + embeddingModelCache.size();
+        clientCache.clear();
+        chatModelCache.clear();
+        embeddingModelCache.clear();
+        log.info("[LlmProviderRegistry] Cache cleared ({} entries). Next access will re-create clients.", size);
+    }
 
 
     public ChatClient getPlainChatClient() {
@@ -97,26 +117,25 @@ public class LlmProviderRegistry {
     }
 
     private OpenAiChatModel buildChatModel(String providerId) {
-        Map<String, LlmProviderProperties.ProviderConfig> providers = properties.getProviders();
-        LlmProviderProperties.ProviderConfig config = providers == null ? null : providers.get(providerId);
+        LlmProviderEntity provider = llmProviderRepository.findById(providerId)
+                .filter(LlmProviderEntity::isEnabled)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROVIDER_NOT_FOUND,
+                        "聊天 Provider 不存在或未启用：" + providerId));
 
-        if (config == null) {
-            throw new BusinessException(ErrorCode.PROVIDER_NOT_FOUND, "未知的 Chat Provider：" + providerId);
-        }
+        String apiKey = encryptionService.decrypt(
+                provider.getApiKeyNonce(), provider.getApiKeyCiphertext());
 
-        if (!StringUtils.hasText(config.getBaseUrl())
-                || !StringUtils.hasText(config.getApiKey())
-                || !StringUtils.hasText(config.getModel())) {
+        if (!StringUtils.hasText(provider.getBaseUrl())
+                || !StringUtils.hasText(apiKey)
+                || !StringUtils.hasText(provider.getModel())) {
             throw new BusinessException(ErrorCode.PROVIDER_CONFIG_READ_FAILED,
                     "聊天 Provider 缺少 base-url、api-key 或 model：" + providerId);
         }
 
-        OpenAIClient client = ApiPathResolver.buildOpenAiClient(
-                config.getBaseUrl(), config.getApiKey());
-
+        OpenAIClient client = ApiPathResolver.buildOpenAiClient(provider.getBaseUrl(), apiKey);
         OpenAiChatOptions options = OpenAiChatOptions.builder()
-                .model(config.getModel())
-                .temperature(config.getTemperature() == null ? 0.2 : config.getTemperature())
+                .model(provider.getModel())
+                .temperature(provider.getTemperature() == null ? 0.2 : provider.getTemperature())
                 .build();
 
         return OpenAiChatModel.builder()

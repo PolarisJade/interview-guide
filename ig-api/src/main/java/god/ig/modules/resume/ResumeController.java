@@ -1,8 +1,8 @@
 package god.ig.modules.resume;
 
 import god.ig.common.result.Result;
-import god.ig.modules.resume.model.ResumeDetailVO;
-import god.ig.modules.resume.model.ResumeListItemVO;
+import god.ig.modules.resume.vo.ResumeDetailVO;
+import god.ig.modules.resume.vo.ResumeListItemVO;
 import god.ig.modules.resume.service.ResumeDeleteService;
 import god.ig.modules.resume.service.ResumeHistoryService;
 import god.ig.modules.resume.service.ResumeUploadService;
