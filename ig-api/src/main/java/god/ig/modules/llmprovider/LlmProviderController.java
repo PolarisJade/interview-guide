@@ -2,6 +2,7 @@ package god.ig.modules.llmprovider;
 
 import god.ig.common.result.Result;
 import god.ig.modules.llmprovider.dto.CreateProviderRequest;
+import god.ig.modules.llmprovider.dto.DefaultProviderDTO;
 import god.ig.modules.llmprovider.vo.ProviderTestResult;
 import god.ig.modules.llmprovider.dto.UpdateProviderRequest;
 import god.ig.modules.llmprovider.service.LlmProviderConfigService;
@@ -28,8 +29,7 @@ public class LlmProviderController {
     }
 
     @PutMapping("/{id}")
-    public Result<Void> updateProvider(@PathVariable String id,
-                                       @RequestBody UpdateProviderRequest request) {
+    public Result<Void> updateProvider(@PathVariable String id, @RequestBody UpdateProviderRequest request) {
         llmProviderConfigService.updateProvider(id, request);
         return Result.success();
     }
@@ -54,5 +54,28 @@ public class LlmProviderController {
     @PostMapping("/{id}/test")
     public Result<ProviderTestResult> testProvider(@PathVariable String id) {
         return Result.success(llmProviderConfigService.testProvider(id));
+    }
+
+    @DeleteMapping("/{id}")
+    public Result<Void> deleteProvider(@PathVariable String id) {
+        llmProviderConfigService.deleteProvider(id);
+        return Result.success();
+    }
+
+    @GetMapping("/{id}")
+    public Result<ProviderVO> getProvider(@PathVariable String id) {
+        return Result.success(llmProviderConfigService.getProvider(id));
+    }
+
+    @PostMapping("/reload")
+    public Result<Void> reloadProviders() {
+        llmProviderConfigService.reloadProviders();
+        return Result.success();
+    }
+
+    @PutMapping("/default-embedding-provider")
+    public Result<Void> updateDefaultEmbeddingProvider(@RequestBody DefaultProviderDTO request) {
+        llmProviderConfigService.updateDefaultEmbeddingProvider(request);
+        return Result.success();
     }
 }

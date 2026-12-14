@@ -5,8 +5,8 @@ import god.ig.common.ai.LlmProviderRegistry;
 import god.ig.common.config.LlmProviderProperties;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
-import god.ig.common.transaction.TransactionalExecutor;
 import god.ig.modules.llmprovider.dto.CreateProviderRequest;
+import god.ig.modules.llmprovider.dto.DefaultProviderDTO;
 import god.ig.modules.llmprovider.vo.ProviderTestResult;
 import god.ig.modules.llmprovider.model.LlmGlobalSettingEntity;
 import god.ig.modules.llmprovider.repository.LlmGlobalSettingRepository;
@@ -22,7 +22,6 @@ import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.HttpClientSettings;
 import org.springframework.boot.http.client.InetAddressFilter;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
@@ -47,7 +46,6 @@ public class LlmProviderConfigService {
 
     private final ApiKeyEncryptionService encryptionService;
 
-    private final TransactionalExecutor transactionalExecutor;
     private final LlmProviderProperties properties;
 
     // ===== Read operations (read lock) =====
@@ -55,7 +53,7 @@ public class LlmProviderConfigService {
     public List<ProviderVO> listProviders() {
         rwLock.readLock().lock();
         try{
-            if (!isDatabaseBacked()) {
+            if (isDatabaseBacked()) {
                 Map<String, LlmProviderProperties.ProviderConfig> providers = properties.getProviders();
                 if (providers == null) return List.of();
                 return providers.entrySet().stream()
@@ -94,10 +92,32 @@ public class LlmProviderConfigService {
         }
     }
 
+    public ProviderVO getProvider(String id) {
+        rwLock.readLock().lock();
+        try {
+            LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
+            LlmProviderEntity provider = getProviderEntityOrThrow(id);
+            return ProviderVO.builder()
+                    .id(id)
+                    .baseUrl(provider.getBaseUrl())
+                    .maskedApiKey(maskApiKey(decryptApiKey(provider)))
+                    .model(provider.getModel())
+                    .embeddingModel(provider.getEmbeddingModel())
+                    .embeddingDimensions(resolveEmbeddingDimensions(provider.getEmbeddingDimensions()))
+                    .supportsEmbedding(provider.isSupportsEmbedding())
+                    .temperature(provider.getTemperature())
+                    .defaultChatProvider(id.equals(setting.getDefaultChatProviderId()))
+                    .defaultEmbeddingProvider(id.equals(setting.getDefaultEmbeddingProviderId()))
+                    .build();
+        } finally {
+            rwLock.readLock().unlock();
+        }
+    }
+
     public DefaultProviderVO getDefaultProvider() {
         rwLock.readLock().lock();
         try {
-            if (!isDatabaseBacked()) {
+            if (isDatabaseBacked()) {
                 return new DefaultProviderVO(properties.getDefaultProvider(), properties.getDefaultEmbeddingProvider());
             }
             LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
@@ -109,7 +129,6 @@ public class LlmProviderConfigService {
             rwLock.readLock().unlock();
         }
     }
-
 
     // ===== Write operations (write lock) =====
 
@@ -156,21 +175,49 @@ public class LlmProviderConfigService {
         }
     }
 
+    @Transactional
     public void updateProvider(String id, UpdateProviderRequest request) {
-        if (!StringUtils.hasText(request.model())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "模型名不能为空");
-        }
+        rwLock.writeLock().lock();
+        try {
+            LlmProviderEntity provider = getProviderEntityOrThrow(id);
 
-        transactionalExecutor.run(() -> {
-            LlmProviderEntity provider = llmProviderRepository.findById(id)
-                    .orElseThrow(() -> new BusinessException(
-                            ErrorCode.PROVIDER_NOT_FOUND, "Provider 不存在：" + id));
+            String trimmedBaseUrl = trimOrNull(request.baseUrl());
+            if (request.baseUrl() != null && trimmedBaseUrl == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "baseUrl 不能为空字符串");
+            }
+            String trimmedModel = trimOrNull(request.model());
+            if (request.model() != null && trimmedModel == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "model 不能为空字符串");
+            }
+            String trimmedApiKey = trimOrNull(request.apiKey());
+            if (request.apiKey() != null && trimmedApiKey == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "apiKey 不能为空字符串");
+            }
 
-            provider.setModel(request.model().trim());
+            if (trimmedBaseUrl != null) provider.setBaseUrl(trimmedBaseUrl);
+            if (trimmedModel != null) provider.setModel(trimmedModel);
+            if (request.embeddingModel() != null) provider.setEmbeddingModel(trimOrNull(request.embeddingModel()));
+            if (request.embeddingDimensions() != null) provider.setEmbeddingDimensions(resolveEmbeddingDimensions(request.embeddingDimensions()));
+            if (request.supportsEmbedding() != null) provider.setSupportsEmbedding(request.supportsEmbedding());
+            validateEmbeddingConfig(
+                    provider.isSupportsEmbedding(),
+                    provider.getEmbeddingModel(),
+                    resolveEmbeddingDimensions(provider.getEmbeddingDimensions())
+                    );
+
+            if (request.temperature() != null) provider.setTemperature(request.temperature());
+            if (trimmedApiKey != null) {
+                ApiKeyEncryptionService.EncryptedValue encrypted = encryptionService.encrypt(trimmedApiKey);
+                provider.setApiKeyNonce(encrypted.nonce());
+                provider.setApiKeyCiphertext(encrypted.ciphertext());
+            }
+
             llmProviderRepository.save(provider);
-        });
-
-        llmProviderRegistry.reload();
+            llmProviderRegistry.reload();
+            log.info("provider 更新成功: id={}", id);
+        } finally {
+            rwLock.writeLock().unlock();
+        }
     }
 
     @Transactional
@@ -192,20 +239,70 @@ public class LlmProviderConfigService {
         }
     }
 
+    @Transactional
+    public void deleteProvider(String id) {
+        rwLock.writeLock().lock();
+        try {
+            LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
+            if (id.equals(setting.getDefaultChatProviderId()) || id.equals(setting.getDefaultEmbeddingProviderId())) {
+                throw new BusinessException(ErrorCode.PROVIDER_DEFAULT_CANNOT_DELETE, "默认 Provider '" + id + "' 不可删除，请先切换默认 Provider");
+            }
+            LlmProviderEntity providerEntity = getProviderEntityOrThrow(id);
+            llmProviderRepository.deleteById(providerEntity.getId());
+            llmProviderRegistry.reload();
+            log.info("模型服务删除成功：id={}", id);
+        } finally {
+            rwLock.writeLock().unlock();
+        }
+    }
+
     public ProviderTestResult testProvider(String id) {
+        ProviderRuntimeConfig config;
         rwLock.readLock().lock();
         try {
-            ProviderRuntimeConfig config = getProviderRuntimeConfigOrThrow(id);
-            rwLock.readLock().unlock();
-            return doTestProvider(config, id);
+            config = getProviderRuntimeConfigOrThrow(id);
         } finally {
             rwLock.readLock().unlock();
         }
+        return doTestProvider(config, id);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void updateDefaultEmbeddingProvider(DefaultProviderDTO request) {
+        rwLock.writeLock().lock();
+        try {
+            String providerId = trimOrNull(request.defaultEmbeddingProvider());
+            if (providerId == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "defaultEmbeddingProvider 不能为空");
+            }
+            LlmProviderEntity provider = getProviderEntityOrThrow(providerId);
+            String embeddingModel = trimOrNull(provider.getEmbeddingModel());
+            if (!provider.isSupportsEmbedding() || embeddingModel == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Provider '" + providerId + "' 不支持 Embedding，不能设为默认向量服务");
+            }
+            validateEmbeddingConfig(
+                    true,
+                    embeddingModel,
+                    resolveEmbeddingDimensions(provider.getEmbeddingDimensions()));
+            LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
+            setting.setDefaultEmbeddingProviderId(providerId);
+            llmGlobalSettingRepository.save(setting);
+            llmProviderRegistry.reload();
+            log.info("Updated default embedding provider: {}", providerId);
+        } finally {
+            rwLock.writeLock().unlock();
+        }
+    }
+
+    public void reloadProviders() {
+        llmProviderRegistry.reload();
+        log.info("Manual provider reload triggered");
     }
 
 
     private boolean isDatabaseBacked() {
-        return llmProviderRepository != null && llmGlobalSettingRepository != null && encryptionService != null;
+        return llmProviderRepository == null || llmGlobalSettingRepository == null || encryptionService == null;
     }
 
     /** 验证嵌入模型配置 */
