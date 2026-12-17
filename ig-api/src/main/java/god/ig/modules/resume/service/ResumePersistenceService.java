@@ -5,7 +5,7 @@ import god.ig.common.exception.ErrorCode;
 import god.ig.common.model.AsyncTaskStatus;
 import god.ig.infrastructure.file.FileHashService;
 import god.ig.infrastructure.mapper.ResumeMapper;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
+import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeAnalysisEntity;
 import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.repository.ResumeAnalysisRepository;

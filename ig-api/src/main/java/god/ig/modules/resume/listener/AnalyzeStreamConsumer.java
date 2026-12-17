@@ -7,7 +7,7 @@ import god.ig.common.exception.ErrorCode;
 import god.ig.common.log.ErrorLogSanitizer;
 import god.ig.common.model.AsyncTaskStatus;
 import god.ig.infrastructure.redis.RedisService;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
+import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.repository.ResumeRepository;
 import god.ig.modules.resume.service.ResumeGradingService;

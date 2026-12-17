@@ -1,4 +1,4 @@
-package god.ig.modules.interview.model;
+package god.ig.modules.interview.vo;
 
 import java.time.LocalDateTime;
 

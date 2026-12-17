@@ -14,7 +14,7 @@ import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
+import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeEntity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

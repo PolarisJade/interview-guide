@@ -1,7 +1,7 @@
 package god.ig.modules.resume.vo;
 
 import god.ig.common.model.AsyncTaskStatus;
-import god.ig.modules.interview.model.InterviewHistoryItemVO;
+import god.ig.modules.interview.vo.InterviewHistoryItemVO;
 
 import java.time.LocalDateTime;
 import java.util.List;

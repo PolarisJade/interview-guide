@@ -7,7 +7,7 @@ import god.ig.common.model.AsyncTaskStatus;
 import god.ig.common.transaction.TransactionalExecutor;
 import god.ig.infrastructure.file.FileStorageService;
 import god.ig.infrastructure.file.FileValidationService;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
+import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import god.ig.modules.resume.listener.AnalyzeStreamProducer;
 import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.repository.ResumeRepository;

@@ -4,7 +4,7 @@ import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.infrastructure.export.PdfExportService;
 import god.ig.infrastructure.mapper.ResumeMapper;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
+import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeAnalysisEntity;
 import god.ig.modules.resume.vo.ResumeDetailVO;
 import god.ig.modules.resume.model.ResumeEntity;

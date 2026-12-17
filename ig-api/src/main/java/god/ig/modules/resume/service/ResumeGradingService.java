@@ -3,7 +3,7 @@ package god.ig.modules.resume.service;
 import god.ig.common.ai.LlmProviderRegistry;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
-import god.ig.modules.interview.model.ResumeAnalysisResponse;
+import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;

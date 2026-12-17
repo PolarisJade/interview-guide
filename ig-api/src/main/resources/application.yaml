@@ -63,6 +63,10 @@ app:
     default-embedding-provider: dashscope
     embedding-dimensions: 1024
 
+    # 结构化输出
+    structured-output:
+      structured-metrics-enabled: false
+
     security:
       api-key-encryption-key: ${IG_AI_CONFIG_ENCRYPTION_KEY:ig-dev-api-key-encryption-key-2026}
       require-encryption-key: true
