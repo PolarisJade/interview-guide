@@ -3,9 +3,11 @@ package god.ig.modules.interview;
 import god.ig.common.result.Result;
 import god.ig.modules.interview.dto.CreateInterviewRequest;
 import god.ig.modules.interview.dto.SubmitAnswerRequest;
+import god.ig.modules.interview.service.AnswerEvaluationService;
 import god.ig.modules.interview.service.InterviewQuestionService;
 import god.ig.modules.interview.service.InterviewSessionService;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
+import god.ig.modules.interview.vo.InterviewReportVO;
 import god.ig.modules.interview.vo.InterviewSessionVO;
 import god.ig.modules.interview.vo.SubmitAnswerResponse;
 import lombok.RequiredArgsConstructor;
@@ -61,5 +63,12 @@ public class InterviewController {
         SubmitAnswerRequest request = new SubmitAnswerRequest(sessionId, questionIndex, answer);
         SubmitAnswerResponse response = interviewSessionService.submitAnswer(request);
         return Result.success(response);
+    }
+
+    private final AnswerEvaluationService answerEvaluationService;
+
+    @PostMapping("/sessions/{sessionId}/evaluation-test")
+    public Result<InterviewReportVO> evaluationTest(@PathVariable String sessionId) {
+        return Result.success(answerEvaluationService.evaluateInterview(sessionId));
     }
 }

@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  *
@@ -14,6 +15,96 @@ import java.util.List;
 @Slf4j
 @Service
 public class InterviewSkillService {
+
+    public static final String CUSTOM_SKILL_ID = "custom";
+
+    private static final int MIN_JD_LENGTH = 50;
+    private static final int MAX_CATEGORY_LABEL_LENGTH = 50;
+    private static final int MAX_CATEGORY_KEY_LENGTH = 50;
+
+    private static final int MAX_EVALUATION_REFERENCE_SECTION_CHARS = 6000;
+
+
+    /**
+     * 构建自定义skill
+     * 从 JD 解析结果构建自定义 SkillDTO。
+     * 遍历 customCategories，尝试在 categoryRefIndex 中匹配参考文件。
+     */
+    public SkillDTO buildCustomSkill(List<CategoryDTO> customCategories, String jdText) {
+        /*customCategories.stream()
+                .filter(cat -> cat.key() != null && cat.label() != null)
+                .map(cat -> {
+                    String safeKey = sanitizeCategoryKey(cat.key());
+                })*/
+        return null;
+    }
+
+    public SkillDTO getSkill(String skillId) {
+        /*InterviewSkillProperties.SkillDefinition preset = presetRegistry.get(skillId);
+        if (preset != null) {
+            return toSkillDTO(skillId, preset);
+        }
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "未找到面试主题: " + skillId);*/
+        return null;
+    }
+
+    /**
+     * 安全版本的评估参考基线：skillId 为空或加载失败时返回空字符串，不抛异常。
+     */
+    public String buildEvaluationReferenceSectionSafe(String skillId) {
+        if (skillId == null || skillId.isBlank()) {
+            return "";
+        }
+        try {
+            return buildEvaluationReferenceSection(skillId);
+        } catch (Exception e) {
+            log.warn("加载评估参考基线失败，降级为无参考: skillId={}, error={}", skillId, e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 评估阶段参考基线：不限制题量分配，覆盖该 skill 下所有配置了 reference 的分类。
+     */
+    public String buildEvaluationReferenceSection(String skillId) {
+        SkillDTO skill = getSkill(skillId);
+        return buildReferenceSectionInternal(
+                skill,
+                _ -> true,
+                MAX_EVALUATION_REFERENCE_SECTION_CHARS
+        );
+    }
+
+    private String buildReferenceSectionInternal(SkillDTO skill,
+                                                 Predicate<SkillCategoryDTO> categoryFilter,
+                                                 int maxChars) {
+        // TODO
+        return null;
+    }
+
+
+    /**
+     * 清洗 category key：截断长度，非法字符替换为下划线，转大写。
+     * 首字符必须为字母，否则添加 "CAT_" 前缀。
+     */
+    private String sanitizeCategoryKey(String key) {
+        if (key == null || key.isBlank()) {
+            return "UNKNOWN";
+        }
+        String trimmed = key.trim();
+        if (trimmed.length() > MAX_CATEGORY_KEY_LENGTH) {
+            trimmed = trimmed.substring(0, MAX_CATEGORY_KEY_LENGTH);
+        }
+        String upper = trimmed.toUpperCase().replaceAll("[^A-Z0-9_]", "_");
+        if (upper.isEmpty()) {
+            return "UNKNOWN";
+        }
+        // 确保首字符为字母（匹配 category key 命名规范）
+        if (!Character.isLetter(upper.charAt(0))) {
+            upper = "CAT_" + upper;
+        }
+        return upper;
+    }
 
 
     public record CategoryDTO(

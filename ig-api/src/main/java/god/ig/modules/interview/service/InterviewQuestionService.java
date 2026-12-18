@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.stereotype.Service;
+import god.ig.modules.interview.skill.InterviewSkillService.SkillDTO;
 
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,8 @@ public class InterviewQuestionService {
     private final LlmProviderRegistry llmProviderRegistry;
     private final StructuredOutputInvoker structuredOutputInvoker;
     private final ResumeRepository resumeRepository;
+
+    private final InterviewSkillService skillService;
 
     private static final Map<String, String> DIFFICULTY_DESCRIPTIONS = Map.of(
             "junior", "校招/0-1年经验。考察基础概念和简单应用。",
@@ -103,7 +106,6 @@ public class InterviewQuestionService {
             List<InterviewSkillService.CategoryDTO> customCategories,
             String jdText) {
 
-        // TODO 解析skill
         InterviewSkillService.SkillDTO skill = resolveSkill(skillId, customCategories, jdText);
         String difficultyDesc = resolveDifficulty(difficulty);
         ChatClient questionChatClient =
@@ -130,8 +132,12 @@ public class InterviewQuestionService {
         return "暂无历史提问";
     }
 
-    private InterviewSkillService.SkillDTO resolveSkill(String skillId, List<InterviewSkillService.CategoryDTO> customCategories, String jdText) {
-        return null;
+    private SkillDTO resolveSkill(String skillId, List<InterviewSkillService.CategoryDTO> customCategories, String jdText) {
+        if (InterviewSkillService.CUSTOM_SKILL_ID.equals(skillId)
+                && customCategories != null && !customCategories.isEmpty()) {
+            return skillService.buildCustomSkill(customCategories, jdText != null ? jdText : "");
+        }
+        return skillService.getSkill(skillId);
     }
 
     private List<InterviewQuestionVO> generateDirectionOnly(
