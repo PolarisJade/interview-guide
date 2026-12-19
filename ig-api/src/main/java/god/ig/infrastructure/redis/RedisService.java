@@ -1,7 +1,11 @@
 package god.ig.infrastructure.redis;
 
+import god.ig.common.exception.BusinessException;
+import god.ig.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RBucket;
+import org.redisson.api.RLock;
 import org.redisson.api.RStream;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.stream.*;
@@ -36,6 +40,39 @@ public class RedisService {
 
     private final RedissonClient redissonClient;
     private final ConcurrentMap<String, StreamMessageId> streamReclaimCursors = new ConcurrentHashMap<>();
+
+    // ==================== 基础键值操作 ====================
+
+    /**
+     * 设置值（无过期时间）
+     */
+    public <T> void set(String key, T value) {
+        RBucket<T> bucket = redissonClient.getBucket(key);
+        bucket.set(value);
+    }
+
+    /**
+     * 设置值（带过期时间）
+     */
+    public <T> void set(String key, T value, Duration ttl) {
+        RBucket<T> bucket = redissonClient.getBucket(key);
+        bucket.set(value, ttl);
+    }
+
+    /**
+     * 获取值
+     */
+    public <T> T get(String key) {
+        RBucket<T> bucket = redissonClient.getBucket(key);
+        return bucket.get();
+    }
+
+    /**
+     * 删除键
+     */
+    public boolean delete(String key) {
+        return redissonClient.getBucket(key).delete();
+    }
 
     // ==================== Stream 消息队列 ====================
 
@@ -207,6 +244,34 @@ public class RedisService {
             log.info("Reclaimed Redis Stream pending messages: stream={}, group={}, consumer={}, count={}", streamKey, groupName,consumerName, messages.size());
         }
         return messages ==null ? Map.of() : messages;
+    }
+
+    // ==================== 分布式锁 ====================
+
+    /**
+     * 执行带锁的操作
+     */
+    public <T> T executeWithLock(String lockKey, long waitTime, long leaseTime,
+                                 TimeUnit unit, LockedOperation<T> operation) {
+        RLock lock = redissonClient.getLock(lockKey);
+        try {
+            if (lock.tryLock(waitTime, leaseTime, unit)) {
+                try {
+                    return operation.execute();
+                } finally {
+                    lock.unlock();
+                }
+            }
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "获取锁失败: " + lockKey);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "获取锁被中断: " + lockKey, e);
+        }
+    }
+
+    @FunctionalInterface
+    public interface LockedOperation<T> {
+        T execute();
     }
 
     // ==================== 工具方法 ====================

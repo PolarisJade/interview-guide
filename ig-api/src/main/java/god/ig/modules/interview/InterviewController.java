@@ -71,4 +71,14 @@ public class InterviewController {
     public Result<InterviewReportVO> evaluationTest(@PathVariable String sessionId) {
         return Result.success(answerEvaluationService.evaluateInterview(sessionId));
     }
+
+    /**
+     * 生成面试报告
+     */
+    @GetMapping("/sessions/{sessionId}/report")
+    public Result<InterviewReportVO> getReport(@PathVariable String sessionId) {
+        log.info("生成面试报告: {}", sessionId);
+        InterviewReportVO report = interviewSessionService.generateReport(sessionId);
+        return Result.success(report);
+    }
 }

@@ -9,6 +9,7 @@ import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.repository.InterviewAnswerRepository;
 import god.ig.modules.interview.repository.InterviewSessionRepository;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
+import god.ig.modules.interview.vo.InterviewReportVO;
 import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.repository.ResumeRepository;
 import lombok.RequiredArgsConstructor;
@@ -168,5 +169,97 @@ public class InterviewPersistenceService {
             session.setStatus(InterviewSessionEntity.SessionStatus.IN_PROGRESS);
             sessionRepository.save(session);
         }
+    }
+
+    /**
+     * 保存面试报告
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void saveReport(String sessionId, InterviewReportVO report) {
+        try {
+            Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
+            if (sessionOpt.isEmpty()) {
+                log.warn("会话不存在: {}", sessionId);
+                return;
+            }
+
+            InterviewSessionEntity session = sessionOpt.get();
+            session.setOverallScore(report.overallScore());
+            session.setOverallFeedback(report.overallFeedback());
+            session.setStrengthsJson(objectMapper.writeValueAsString(report.strengths()));
+            session.setImprovementsJson(objectMapper.writeValueAsString(report.improvements()));
+            session.setReferenceAnswersJson(objectMapper.writeValueAsString(report.referenceAnswers()));
+            session.setStatus(InterviewSessionEntity.SessionStatus.EVALUATED);
+            session.setCompletedAt(LocalDateTime.now());
+
+            sessionRepository.save(session);
+
+            // 查询已存在的答案，建立索引
+            List<InterviewAnswerEntity> existingAnswers = answerRepository.findBySession_SessionIdOrderByQuestionIndex(sessionId);
+            java.util.Map<Integer, InterviewAnswerEntity> answerMap = existingAnswers.stream()
+                    .collect(java.util.stream.Collectors.toMap(
+                            InterviewAnswerEntity::getQuestionIndex,
+                            a -> a,
+                            (a1, _) -> a1
+                    ));
+
+            // 建立参考答案索引
+            java.util.Map<Integer, InterviewReportVO.ReferenceAnswer> refAnswerMap = report.referenceAnswers().stream()
+                    .collect(java.util.stream.Collectors.toMap(
+                            InterviewReportVO.ReferenceAnswer::questionIndex,
+                            r -> r,
+                            (r1, _) -> r1
+                    ));
+
+            List<InterviewAnswerEntity> answersToSave = new java.util.ArrayList<>();
+
+            // 遍历所有评估结果，更新或创建答案记录
+            for (InterviewReportVO.QuestionEvaluation eval : report.questionDetails()) {
+                InterviewAnswerEntity answer = answerMap.get(eval.questionIndex());
+
+                if (answer == null) {
+                    // 未回答的题目，创建新记录
+                    answer = new InterviewAnswerEntity();
+                    answer.setSession(session);
+                    answer.setQuestionIndex(eval.questionIndex());
+                    answer.setQuestion(eval.question());
+                    answer.setCategory(eval.category());
+                    answer.setUserAnswer(null);  // 未回答
+                    log.debug("为未回答的题目 {} 创建答案记录", eval.questionIndex());
+                }
+
+                // 更新评分和反馈
+                answer.setScore(eval.score());
+                answer.setFeedback(eval.feedback());
+
+                // 设置参考答案和关键点
+                InterviewReportVO.ReferenceAnswer refAns = refAnswerMap.get(eval.questionIndex());
+                if (refAns != null) {
+                    answer.setReferenceAnswer(refAns.referenceAnswer());
+                    if (refAns.keyPoints() != null && !refAns.keyPoints().isEmpty()) {
+                        answer.setKeyPointsJson(objectMapper.writeValueAsString(refAns.keyPoints()));
+                    }
+                }
+
+                answersToSave.add(answer);
+            }
+
+            answerRepository.saveAll(answersToSave);
+            log.info("面试报告已保存: sessionId={}, score={}, 答案数={}",
+                    sessionId, report.overallScore(), answersToSave.size());
+        } catch (JacksonException e) {
+            log.error("序列化报告失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 根据会话ID查找所有答案
+     */
+    public List<InterviewAnswerEntity> findAnswersBySessionId(String sessionId) {
+        return answerRepository.findBySession_SessionIdOrderByQuestionIndex(sessionId);
+    }
+
+    public Optional<InterviewSessionEntity> findByRequestId(String requestId) {
+        return sessionRepository.findByRequestId(requestId);
     }
 }

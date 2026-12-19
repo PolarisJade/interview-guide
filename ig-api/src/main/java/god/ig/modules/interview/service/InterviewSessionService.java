@@ -1,27 +1,34 @@
 package god.ig.modules.interview.service;
 
+import god.ig.common.ai.LlmProviderRegistry;
 import god.ig.common.constant.CommonConstants;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
+import god.ig.infrastructure.redis.InterviewSessionCacheService;
 import god.ig.infrastructure.redis.InterviewSessionCacheService.CachedSession;
+import god.ig.infrastructure.redis.RedisService;
 import god.ig.modules.interview.dto.CreateInterviewRequest;
 import god.ig.modules.interview.dto.SubmitAnswerRequest;
 import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
+import god.ig.modules.interview.vo.InterviewReportVO;
 import god.ig.modules.interview.vo.InterviewSessionVO;
 import god.ig.modules.interview.vo.InterviewSessionVO.SessionStatus;
 import god.ig.modules.interview.vo.SubmitAnswerResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 面试会话管理服务
@@ -32,10 +39,19 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class InterviewSessionService {
 
+    private static final String CREATE_LOCK_PREFIX = "interview:create:";
+    private static final String CREATE_RESULT_PREFIX = "interview:create:result:";
+    private static final Duration CREATE_RESULT_TTL = Duration.ofDays(1);
+
     private final ObjectMapper objectMapper;
+
+    private final LlmProviderRegistry llmProviderRegistry;
+    private final InterviewSessionCacheService sessionCache;
 
     private final InterviewQuestionService interviewQuestionService;
     private final InterviewPersistenceService interviewPersistenceService;
+    private final AnswerEvaluationService evaluationService;
+    private final RedisService redisService;
 
 
     /**
@@ -51,8 +67,13 @@ public class InterviewSessionService {
             return createSessionInternal(request);
         }
 
-        // TODO 从缓存中获取
-        return null;
+        return redisService.executeWithLock(
+                CREATE_LOCK_PREFIX + requestId,
+                185,
+                600,
+                TimeUnit.SECONDS,
+                () -> createIdempotentSession(request, requestId)
+        );
     }
 
     /** 获取当前问题的响应（包含完成状态）*/
@@ -82,7 +103,7 @@ public class InterviewSessionService {
         // 更新状态为进行中
         if (session.getStatus() == SessionStatus.CREATED) {
             session.setStatus(SessionStatus.IN_PROGRESS);
-            // TODO 更新缓存中的状态
+            sessionCache.updateSessionStatus(sessionId, SessionStatus.IN_PROGRESS);
 
             // 同步到数据库
             try {
@@ -134,6 +155,64 @@ public class InterviewSessionService {
                 newIndex,
                 questions.size()
         );
+    }
+
+    /**
+     * 获取会话信息（优先从缓存获取，缓存未命中则从数据库恢复）
+     */
+    public InterviewSessionVO getSession(String sessionId) {
+        // 1. 尝试从 Redis 缓存获取
+        Optional<CachedSession> cachedOpt = sessionCache.getSession(sessionId);
+        if (cachedOpt.isPresent()) {
+            return toVO(cachedOpt.get());
+        }
+
+        // 2. 缓存未命中，从数据库恢复
+        CachedSession restoredSession = restoreSessionFromDatabase(sessionId);
+        if (restoredSession == null) {
+            throw new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND);
+        }
+
+        return toVO(restoredSession);
+    }
+
+    /**
+     * 将缓存会话转换为 DTO
+     */
+    private InterviewSessionVO toVO(CachedSession session) {
+        List<InterviewQuestionVO> questions = session.getQuestions(objectMapper);
+        return new InterviewSessionVO(
+                session.getSessionId(),
+                session.getResumeText(),
+                questions.size(),
+                session.getCurrentIndex(),
+                questions,
+                session.getStatus(),
+                session.getKnowledgeBaseId(),
+                session.getInterviewCategory()
+        );
+    }
+
+    private InterviewSessionVO createIdempotentSession(CreateInterviewRequest request, String requestId) {
+        String resultKey = CREATE_RESULT_PREFIX + requestId;
+        String cachedSessionId = redisService.get(resultKey);
+        if (cachedSessionId != null) {
+            log.info("复用缓存中的幂等创建请求: requestId={}, sessionId={}", requestId, cachedSessionId);
+            return getSession(cachedSessionId);
+        }
+
+        Optional<InterviewSessionEntity> existing = interviewPersistenceService.findByRequestId(requestId);
+        if (existing.isPresent()) {
+            String existingSessionId = existing.get().getSessionId();
+            log.info("从数据库恢复幂等创建请求: requestId={}, sessionId={}",
+                    requestId, existingSessionId);
+            redisService.set(resultKey, existingSessionId, CREATE_RESULT_TTL);
+            return getSession(existingSessionId);
+        }
+
+        InterviewSessionVO created = createSessionInternal(request, requestId);
+        redisService.set(resultKey, created.sessionId(), CREATE_RESULT_TTL);
+        return created;
     }
 
     private void persistSubmittedAnswer(SubmitAnswerRequest request, int index,
@@ -245,6 +324,46 @@ public class InterviewSessionService {
         return Optional.empty();
     }
 
+    /** 生成评估报告 */
+    public InterviewReportVO generateReport(String sessionId) {
+        CachedSession session = getOrRestoreSession(sessionId);
+
+        if (session.getStatus() != SessionStatus.COMPLETED && session.getStatus() != SessionStatus.EVALUATED) {
+            throw new BusinessException(ErrorCode.INTERVIEW_NOT_COMPLETED, "面试尚未完成，无法生成报告");
+        }
+
+        log.info("生成面试报告: {}", sessionId);
+
+        List<InterviewQuestionVO> questions = session.getQuestions(objectMapper);
+
+        // 获取 LLM 客户端
+        String provider = null;
+        Optional<InterviewSessionEntity> entityOpt = interviewPersistenceService.findBySessionId(sessionId);
+        if (entityOpt.isPresent()) {
+            provider = entityOpt.get().getLlmProvider();
+        }
+
+        ChatClient chatClient = llmProviderRegistry.getChatClientOrDefault(provider);
+
+        InterviewReportVO report = evaluationService.evaluateInterview(
+                chatClient,
+                sessionId,
+                session.getResumeText(),
+                questions
+        );
+
+        // TODO 更新 Redis 缓存状态
+
+        // 保存报告到数据库
+        try {
+            interviewPersistenceService.saveReport(sessionId, report);
+        } catch (Exception e) {
+            log.warn("保存报告到数据库失败: {}", e.getMessage());
+        }
+
+        return report;
+    }
+
     /** 获取或恢复会话（优先从缓存获取） */
     private CachedSession getOrRestoreSession(String sessionId) {
         // TODO 1. 尝试从 Redis 缓存获取
@@ -278,7 +397,15 @@ public class InterviewSessionService {
                     }
             );
 
-            // TODO 恢复已保存的答案
+            // 恢复已保存的答案
+            List<InterviewAnswerEntity> answers = interviewPersistenceService.findAnswersBySessionId(entity.getSessionId());
+            for (InterviewAnswerEntity answer : answers) {
+                int index = answer.getQuestionIndex();
+                if (index >= 0 && index < questions.size()) {
+                    InterviewQuestionVO question = questions.get(index);
+                    questions.set(index, question.withAnswer(answer.getUserAnswer()));
+                }
+            }
 
             InterviewSessionVO.SessionStatus status = convertStatus(entity.getStatus());
 

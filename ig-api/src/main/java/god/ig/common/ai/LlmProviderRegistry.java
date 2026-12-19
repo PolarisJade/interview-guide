@@ -63,6 +63,14 @@ public class LlmProviderRegistry {
         return clientCache.computeIfAbsent(id + ":plain", _ -> createPlainChatClient(id));
     }
 
+    /**
+     * Get a ChatClient for the specified provider, falling back to the default if null, blank, or
+     * the legacy "default" alias.
+     */
+    public ChatClient getChatClientOrDefault(String providerId) {
+        return getChatClient(resolveProviderId(providerId));
+    }
+
     public ChatClient getChatClient(String providerId) {
         return clientCache.computeIfAbsent(providerId, id -> {
             log.info("[LlmProviderRegistry] Creating new client for provider: {}", id);
