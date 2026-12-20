@@ -74,6 +74,13 @@ public class RedisService {
         return redissonClient.getBucket(key).delete();
     }
 
+    /**
+     * 设置过期时间
+     */
+    public boolean expire(String key, Duration ttl) {
+        return redissonClient.getBucket(key).expire(ttl);
+    }
+
     // ==================== Stream 消息队列 ====================
 
     /**

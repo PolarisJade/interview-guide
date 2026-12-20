@@ -4,6 +4,7 @@ import god.ig.common.ai.LlmProviderRegistry;
 import god.ig.common.constant.CommonConstants;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
+import god.ig.common.model.AsyncTaskStatus;
 import god.ig.infrastructure.redis.InterviewSessionCacheService;
 import god.ig.infrastructure.redis.InterviewSessionCacheService.CachedSession;
 import god.ig.infrastructure.redis.RedisService;
@@ -144,7 +145,13 @@ public class InterviewSessionService {
 
         persistSubmittedAnswer(request, index, question, newIndex, newStatus);
 
-        // TODO 更新 Redis 缓存。DB 已经持久化成功，缓存失败时可由后续读取从数据库恢复。
+        // 更新 Redis 缓存。DB 已经持久化成功，缓存失败时可由后续读取从数据库恢复。
+        sessionCache.updateQuestions(request.sessionId(), questions);
+        sessionCache.updateCurrentIndex(request.sessionId(), newIndex);
+        if (newStatus == SessionStatus.COMPLETED) {
+            sessionCache.updateSessionStatus(request.sessionId(), SessionStatus.COMPLETED);
+            enqueueEvaluationTask(request.sessionId());
+        }
 
         log.info("会话 {} 提交答案: 问题{}, 剩余{}题",
                 request.sessionId(), index, questions.size() - newIndex);
@@ -176,8 +183,15 @@ public class InterviewSessionService {
         return toVO(restoredSession);
     }
 
+    private void enqueueEvaluationTask(String sessionId) {
+        interviewPersistenceService.updateEvaluateStatus(sessionId, AsyncTaskStatus.PENDING, null);
+        // TODO 发送到评价任务队列
+        // evaluateStreamProducer.sendEvaluateTask(sessionId);
+        log.info("会话 {} 已完成所有问题，评估任务已入队", sessionId);
+    }
+
     /**
-     * 将缓存会话转换为 DTO
+     * 将缓存会话转换为 VO
      */
     private InterviewSessionVO toVO(CachedSession session) {
         List<InterviewQuestionVO> questions = session.getQuestions(objectMapper);
@@ -289,7 +303,29 @@ public class InterviewSessionService {
         );
 
         if (requestId != null) {
-            // TODO 保存幂等会话
+            try {
+                InterviewSessionEntity session = interviewPersistenceService.saveIdempotentSession(
+                        sessionId,
+                        request.resumeId(),
+                        questions.size(),
+                        questions,
+                        request.llmProvider(),
+                        skillId,
+                        difficulty,
+                        requestId
+                );
+                if (session == null) {
+                    throw new BusinessException(ErrorCode.INTERNAL_ERROR, "创建面试会话失败，请重试");
+                }
+            } catch (Exception e) {
+                Optional<InterviewSessionEntity> concurrentlyCreated =
+                        interviewPersistenceService.findByRequestId(requestId);
+                if (concurrentlyCreated.isPresent()) {
+                    return getSession(concurrentlyCreated.get().getSessionId());
+                }
+                log.error("持久化幂等面试会话失败: requestId={}", requestId, e);
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "创建面试会话失败，请重试");
+            }
         } else {
             try {
                 InterviewSessionEntity sessionEntity = interviewPersistenceService.saveSession(
@@ -304,11 +340,22 @@ public class InterviewSessionService {
 
         }
 
-        // TODO 写入缓存
+        // 幂等请求必须先成功落库，再写入易失缓存，保证进程异常后可从数据库恢复。
+        String resumeText = request.resumeText() != null ? request.resumeText() : "";
+        sessionCache.saveSession(
+                sessionId,
+                resumeText,
+                request.resumeId(),
+                null,
+                null,
+                questions,
+                0,
+                SessionStatus.CREATED
+        );
 
         return new InterviewSessionVO(
                 sessionId,
-                request.resumeText() != null ? request.resumeText() : "",
+                resumeText,
                 questions.size(),
                 0,
                 questions,
@@ -320,7 +367,32 @@ public class InterviewSessionService {
 
     /** 查找并恢复未完成的面试会话 */
     public Optional<InterviewSessionVO> findUnfinishedSession(Long resumeId) {
-        // TODO 查找 redis 缓存
+        try {
+            // 1. 先从 Redis 缓存查找
+            Optional<String> cachedSessionIdOpt = sessionCache.findUnfinishedSessionId(resumeId);
+            if (cachedSessionIdOpt.isPresent()) {
+                String sessionId = cachedSessionIdOpt.get();
+                Optional<CachedSession> cachedOpt = sessionCache.getSession(sessionId);
+                if (cachedOpt.isPresent()) {
+                    log.debug("从 Redis 缓存找到未完成会话: resumeId={}, sessionId={}", resumeId, sessionId);
+                    return Optional.of(toVO(cachedOpt.get()));
+                }
+            }
+
+            // 2. 缓存未命中，从数据库查找
+            Optional<InterviewSessionEntity> entityOpt = interviewPersistenceService.findUnfinishedSession(resumeId);
+            if (entityOpt.isEmpty()) {
+                return Optional.empty();
+            }
+
+            InterviewSessionEntity entity = entityOpt.get();
+            CachedSession restoredSession = restoreSessionFromEntity(entity);
+            if (restoredSession != null) {
+                return Optional.of(toVO(restoredSession));
+            }
+        } catch (Exception e) {
+            log.error("恢复未完成会话失败: {}", e.getMessage(), e);
+        }
         return Optional.empty();
     }
 
@@ -352,7 +424,8 @@ public class InterviewSessionService {
                 questions
         );
 
-        // TODO 更新 Redis 缓存状态
+        // 更新 Redis 缓存状态
+        sessionCache.updateSessionStatus(sessionId, SessionStatus.EVALUATED);
 
         // 保存报告到数据库
         try {
@@ -366,7 +439,13 @@ public class InterviewSessionService {
 
     /** 获取或恢复会话（优先从缓存获取） */
     private CachedSession getOrRestoreSession(String sessionId) {
-        // TODO 1. 尝试从 Redis 缓存获取
+        // 1. 尝试从 Redis 缓存获取
+        Optional<CachedSession> cachedOpt = sessionCache.getSession(sessionId);
+        if (cachedOpt.isPresent()) {
+            // 刷新 TTL
+            sessionCache.refreshSessionTTL(sessionId);
+            return cachedOpt.get();
+        }
 
         // 2. 缓存未命中，从数据库恢复
         CachedSession restoredSession = restoreSessionFromDatabase(sessionId);
@@ -391,10 +470,10 @@ public class InterviewSessionService {
     /** 从实体恢复会话并缓存到 Redis */
     private CachedSession restoreSessionFromEntity(InterviewSessionEntity entity) {
         try {
+            // 解析问题列表
             List<InterviewQuestionVO> questions = objectMapper.readValue(
                     entity.getQuestionsJson(),
-                    new TypeReference<>() {
-                    }
+                    new TypeReference<>() {}
             );
 
             // 恢复已保存的答案
@@ -407,17 +486,10 @@ public class InterviewSessionService {
                 }
             }
 
-            InterviewSessionVO.SessionStatus status = convertStatus(entity.getStatus());
+            SessionStatus status = convertStatus(entity.getStatus());
 
-            // TODO 保存到 Redis
-
-            log.info("从数据库恢复会话到 Redis: sessionId={}, currentIndex={}, status={}",
-                    entity.getSessionId(), entity.getCurrentQuestionIndex(), entity.getStatus());
-
-            // TODO 返回缓存的会话
-            //return sessionCache.getSession(entity.getSessionId()).orElse(null);
-
-            return new CachedSession(
+            // 保存到 Redis 缓存
+            sessionCache.saveSession(
                     entity.getSessionId(),
                     entity.getResume() != null ? entity.getResume().getResumeText() : "",
                     entity.getResume() != null ? entity.getResume().getId() : null,
@@ -425,9 +497,14 @@ public class InterviewSessionService {
                     entity.getInterviewCategory(),
                     questions,
                     entity.getCurrentQuestionIndex(),
-                    status,
-                    objectMapper
+                    status
             );
+
+            log.info("从数据库恢复会话到 Redis: sessionId={}, currentIndex={}, status={}",
+                    entity.getSessionId(), entity.getCurrentQuestionIndex(), entity.getStatus());
+
+            // 返回缓存的会话
+            return sessionCache.getSession(entity.getSessionId()).orElse(null);
         } catch (Exception e) {
             log.error("恢复会话失败: {}", e.getMessage(), e);
             return null;

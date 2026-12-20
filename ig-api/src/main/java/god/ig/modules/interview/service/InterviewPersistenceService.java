@@ -4,6 +4,7 @@ package god.ig.modules.interview.service;
 import god.ig.common.constant.CommonConstants;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
+import god.ig.common.model.AsyncTaskStatus;
 import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.repository.InterviewAnswerRepository;
@@ -250,6 +251,48 @@ public class InterviewPersistenceService {
         } catch (JacksonException e) {
             log.error("序列化报告失败: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * 更新评估状态
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateEvaluateStatus(String sessionId, AsyncTaskStatus status, String error) {
+        Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
+        if (sessionOpt.isPresent()) {
+            InterviewSessionEntity session = sessionOpt.get();
+            session.setEvaluateStatus(status);
+            if (error != null) {
+                session.setEvaluateError(error.length() > 500 ? error.substring(0, 500) : error);
+            } else {
+                session.setEvaluateError(null);
+            }
+            sessionRepository.save(session);
+            log.debug("评估状态已更新: sessionId={}, status={}", sessionId, status);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public InterviewSessionEntity saveIdempotentSession(String sessionId, Long resumeId,
+                                                        int totalQuestions,
+                                                        List<InterviewQuestionVO> questions,
+                                                        String llmProvider,
+                                                        String skillId,
+                                                        String difficulty,
+                                                        String requestId) {
+        return saveSessionInternal(sessionId, resumeId, totalQuestions, questions, llmProvider,
+                skillId, difficulty, "NORMAL", null, null, requestId);
+    }
+
+    /**
+     * 查找未完成的面试会话（CREATED或IN_PROGRESS状态）
+     */
+    public Optional<InterviewSessionEntity> findUnfinishedSession(Long resumeId) {
+        List<InterviewSessionEntity.SessionStatus> unfinishedStatuses = List.of(
+                InterviewSessionEntity.SessionStatus.CREATED,
+                InterviewSessionEntity.SessionStatus.IN_PROGRESS
+        );
+        return sessionRepository.findFirstByResumeIdAndStatusInOrderByCreatedAtDesc(resumeId, unfinishedStatuses);
     }
 
     /**

@@ -125,6 +125,88 @@ public class InterviewSessionCacheService {
         });
     }
 
+    /**
+     * 更新当前问题索引
+     */
+    public void updateCurrentIndex(String sessionId, int currentIndex) {
+        getSession(sessionId).ifPresent(session -> {
+            session.setCurrentIndex(currentIndex);
+            String key = buildSessionKey(sessionId);
+            redisService.set(key, session, SESSION_TTL);
+            log.debug("更新会话进度: sessionId={}, currentIndex={}", sessionId, currentIndex);
+        });
+    }
+
+    /**
+     * 更新问题列表（用于保存答案）
+     */
+    public void updateQuestions(String sessionId, List<InterviewQuestionVO> questions) {
+        getSession(sessionId).ifPresent(session -> {
+            try {
+                session.setQuestionsJson(objectMapper.writeValueAsString(questions));
+                String key = buildSessionKey(sessionId);
+                redisService.set(key, session, SESSION_TTL);
+                log.debug("更新会话问题: sessionId={}", sessionId);
+            } catch (JacksonException e) {
+                log.error("序列化问题列表失败", e);
+            }
+        });
+    }
+
+    /**
+     * 保存会话到缓存
+     */
+    public void saveSession(String sessionId, String resumeText, Long resumeId, Long knowledgeBaseId,
+                            String interviewCategory,
+                            List<InterviewQuestionVO> questions, int currentIndex,
+                            InterviewSessionVO.SessionStatus status) {
+        String key = buildSessionKey(sessionId);
+        CachedSession cachedSession = new CachedSession(
+                sessionId, resumeText, resumeId, knowledgeBaseId, interviewCategory,
+                questions, currentIndex, status, objectMapper
+        );
+
+        redisService.set(key, cachedSession, SESSION_TTL);
+
+        // 如果有 resumeId，建立映射关系（用于查找未完成会话）
+        if (resumeId != null && isUnfinishedStatus(status)) {
+            saveResumeSessionMapping(resumeId, sessionId);
+        }
+
+        log.debug("会话已缓存: sessionId={}, resumeId={}, kbId={}, status={}",
+                sessionId, resumeId, knowledgeBaseId, status);
+    }
+
+    /**
+     * 根据简历ID查找未完成的会话ID
+     */
+    public Optional<String> findUnfinishedSessionId(Long resumeId) {
+        String key = buildResumeSessionKey(resumeId);
+        String sessionId = redisService.get(key);
+        if (sessionId != null) {
+            // 验证会话是否仍然存在且未完成
+            Optional<CachedSession> sessionOpt = getSession(sessionId);
+            if (sessionOpt.isPresent() && isUnfinishedStatus(sessionOpt.get().getStatus())) {
+                return Optional.of(sessionId);
+            } else {
+                // 会话已不存在或已完成，清理映射
+                redisService.delete(key);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 刷新会话过期时间
+     */
+    public void refreshSessionTTL(String sessionId) {
+        String key = buildSessionKey(sessionId);
+        boolean expired = redisService.expire(key, SESSION_TTL);
+        if (!expired) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "设置过期值失败");
+        }
+    }
+
     // ==================== 私有方法 ====================
 
     private String buildSessionKey(String sessionId) {
@@ -149,5 +231,10 @@ public class InterviewSessionCacheService {
 
     private String buildResumeSessionKey(Long resumeId) {
         return RESUME_SESSION_KEY_PREFIX + resumeId;
+    }
+
+    private void saveResumeSessionMapping(Long resumeId, String sessionId) {
+        String key = buildResumeSessionKey(resumeId);
+        redisService.set(key, sessionId, SESSION_TTL);
     }
 }
