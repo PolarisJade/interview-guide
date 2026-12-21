@@ -2,6 +2,9 @@ package god.ig.modules.interview.vo;
 
 import java.time.LocalDateTime;
 
+/**
+ * 面试历史列表项 DTO（用于简历详情页展示关联面试记录）
+ */
 public record InterviewHistoryItemVO(
         Long id,
         String sessionId,

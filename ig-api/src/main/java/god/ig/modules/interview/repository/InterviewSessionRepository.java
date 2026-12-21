@@ -2,6 +2,8 @@ package god.ig.modules.interview.repository;
 
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -15,4 +17,15 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
 
     /** 查找简历的未完成面试（CREATED或IN_PROGRESS状态） */
     Optional<InterviewSessionEntity> findFirstByResumeIdAndStatusInOrderByCreatedAtDesc(Long resumeId, List<InterviewSessionEntity.SessionStatus> unfinishedStatuses);
+
+    /**
+     * 根据会话ID查找（同时加载关联的简历）
+     */
+    @Query("SELECT s FROM InterviewSessionEntity s LEFT JOIN FETCH s.resume WHERE s.sessionId = :sessionId")
+    Optional<InterviewSessionEntity> findBySessionIdWithResume(@Param("sessionId") String sessionId);
+
+    /**
+     * 查找所有面试会话（按创建时间倒序）
+     */
+    List<InterviewSessionEntity> findAllByOrderByCreatedAtDesc();
 }

@@ -10,6 +10,7 @@ import god.ig.infrastructure.redis.InterviewSessionCacheService.CachedSession;
 import god.ig.infrastructure.redis.RedisService;
 import god.ig.modules.interview.dto.CreateInterviewRequest;
 import god.ig.modules.interview.dto.SubmitAnswerRequest;
+import god.ig.modules.interview.listener.EvaluateStreamProducer;
 import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
@@ -45,9 +46,9 @@ public class InterviewSessionService {
     private static final Duration CREATE_RESULT_TTL = Duration.ofDays(1);
 
     private final ObjectMapper objectMapper;
-
     private final LlmProviderRegistry llmProviderRegistry;
     private final InterviewSessionCacheService sessionCache;
+    private final EvaluateStreamProducer evaluateStreamProducer;
 
     private final InterviewQuestionService interviewQuestionService;
     private final InterviewPersistenceService interviewPersistenceService;
@@ -122,17 +123,9 @@ public class InterviewSessionService {
      */
     public SubmitAnswerResponse submitAnswer(SubmitAnswerRequest request) {
         CachedSession session = getOrRestoreSession(request.sessionId());
-        List<InterviewQuestionVO> questions = session.getQuestions(objectMapper);
-
-        int index = request.questionIndex();
-        if (index < 0 || index >= questions.size()) {
-            throw new BusinessException(ErrorCode.INTERVIEW_QUESTION_NOT_FOUND, "无效的问题索引: " + index);
-        }
-
-        // 更新问题答案
+        List<InterviewQuestionVO> questions = updateQuestionAnswer(request, session);
+        Integer index = request.questionIndex();
         InterviewQuestionVO question = questions.get(index);
-        InterviewQuestionVO answeredQuestion = question.withAnswer(request.answer());
-        questions.set(index, answeredQuestion);
 
         // 移动到下一题
         int newIndex = index + 1;
@@ -183,10 +176,94 @@ public class InterviewSessionService {
         return toVO(restoredSession);
     }
 
+    /**
+     * 提前交卷（触发异步评估）
+     */
+    public void completeInterview(String sessionId) {
+        CachedSession session = getOrRestoreSession(sessionId);
+
+        if (session.getStatus() == SessionStatus.COMPLETED || session.getStatus() == SessionStatus.EVALUATED) {
+            throw new BusinessException(ErrorCode.INTERVIEW_ALREADY_COMPLETED);
+        }
+
+        // 更新 Redis 缓存
+        sessionCache.updateSessionStatus(sessionId, SessionStatus.COMPLETED);
+
+        // 更新数据库状态
+        try {
+            interviewPersistenceService.updateSessionStatus(sessionId, InterviewSessionEntity.SessionStatus.COMPLETED);
+        } catch (Exception e) {
+            log.warn("更新会话状态失败：{}", e.getMessage());
+        }
+
+        // 发送评估任务到 Redis Stream
+        evaluateStreamProducer.sendEvaluateTask(sessionId);
+        log.info("会话 {} 提前交卷，评估任务已入队", sessionId);
+    }
+
+    /**
+     * 暂存答案（不进入下一题）
+     */
+    public void saveAnswer(SubmitAnswerRequest request) {
+        CachedSession session = getOrRestoreSession(request.sessionId());
+        List<InterviewQuestionVO> questions = updateQuestionAnswer(request, session);
+        Integer index = request.questionIndex();
+        InterviewQuestionVO question = questions.get(index);
+
+        // 更新 Redis 缓存
+        sessionCache.updateQuestions(request.sessionId(), questions);
+
+        // 更新状态为进行中
+        if (session.getStatus() == SessionStatus.CREATED) {
+            sessionCache.updateSessionStatus(request.sessionId(), SessionStatus.IN_PROGRESS);
+        }
+
+        // 保存答案到数据库（不更新currentIndex）
+        try {
+            interviewPersistenceService.saveAnswer(
+                    request.sessionId(), index,
+                    question.question(), question.category(),
+                    request.answer(), 0, null
+            );
+            interviewPersistenceService.updateSessionStatus(request.sessionId(),
+                    InterviewSessionEntity.SessionStatus.IN_PROGRESS);
+        } catch (Exception e) {
+            log.warn("暂存答案到数据库失败: {}", e.getMessage());
+        }
+
+        log.info("会话 {} 暂存答案: 问题{}", request.sessionId(), index);
+    }
+
+    /**
+     * 查找并恢复未完成的面试会话，如果不存在则抛出异常
+     */
+    public InterviewSessionVO findUnfinishedSessionOrThrow(Long resumeId) {
+        return findUnfinishedSession(resumeId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND, "未找到未完成的面试会话"));
+    }
+
+
+
+    private List<InterviewQuestionVO> updateQuestionAnswer(SubmitAnswerRequest request, CachedSession session) {
+        List<InterviewQuestionVO> questions = session.getQuestions(objectMapper);
+
+        int index = request.questionIndex();
+        if (index < 0 || index >= questions.size()) {
+            throw new BusinessException(ErrorCode.INTERVIEW_QUESTION_NOT_FOUND, "无效的问题索引: " + index);
+        }
+
+        // 更新问题答案
+        InterviewQuestionVO question = questions.get(index);
+        InterviewQuestionVO answeredQuestion = question.withAnswer(request.answer());
+        questions.set(index, answeredQuestion);
+
+        return questions;
+    }
+
     private void enqueueEvaluationTask(String sessionId) {
         interviewPersistenceService.updateEvaluateStatus(sessionId, AsyncTaskStatus.PENDING, null);
-        // TODO 发送到评价任务队列
-        // evaluateStreamProducer.sendEvaluateTask(sessionId);
+        // 发送到评价任务队列
+        evaluateStreamProducer.sendEvaluateTask(sessionId);
         log.info("会话 {} 已完成所有问题，评估任务已入队", sessionId);
     }
 
