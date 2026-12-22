@@ -3,7 +3,10 @@ package god.ig.modules.resume.service;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.infrastructure.export.PdfExportService;
+import god.ig.infrastructure.mapper.InterviewMapper;
 import god.ig.infrastructure.mapper.ResumeMapper;
+import god.ig.modules.interview.service.InterviewPersistenceService;
+import god.ig.modules.interview.vo.InterviewHistoryItemVO;
 import god.ig.modules.resume.vo.ResumeAnalysisResponse;
 import god.ig.modules.resume.model.ResumeAnalysisEntity;
 import god.ig.modules.resume.vo.ResumeDetailVO;
@@ -30,9 +33,10 @@ public class ResumeHistoryService {
 
     private final ResumePersistenceService resumePersistenceService;
     private final PdfExportService pdfExportService;
+    private final InterviewPersistenceService interviewPersistenceService;
 
     private final ResumeMapper resumeMapper;
-
+    private final InterviewMapper interviewMapper;
     private final ObjectMapper objectMapper;
 
 
@@ -50,7 +54,7 @@ public class ResumeHistoryService {
 
         return resumes.stream().map(resume -> {
 
-            //使用Mapstruct 映射
+            //使用MapStruct 映射
             return new ResumeListItemVO(
                     resume.getId(),
                     resume.getOriginalFilename(),
@@ -79,7 +83,11 @@ public class ResumeHistoryService {
         //获取所有分析记录，使用 MapStruct 批量转换
         List<ResumeAnalysisEntity> analyses = resumePersistenceService.findAnalysesByResumeId(id);
         List<ResumeDetailVO.AnalysisHistoryVO> analysisHistory = resumeMapper.toAnalysisHistoryVOList(analyses, this::extractStrengths, this::extractSuggestions);
-        //TODO 使用 InterviewMapper 转换面试历史
+
+        // 使用 InterviewMapper 转换面试历史
+        List<InterviewHistoryItemVO> interviewHistory = interviewMapper.toInterviewHistoryList(
+                interviewPersistenceService.findByResumeId(id)
+        );
 
         return new ResumeDetailVO(
                 resume.getId(),
@@ -93,7 +101,7 @@ public class ResumeHistoryService {
                 resume.getAnalyzeStatus(),
                 resume.getAnalyzeError(),
                 analysisHistory,
-                null
+                interviewHistory
         );
     }
 

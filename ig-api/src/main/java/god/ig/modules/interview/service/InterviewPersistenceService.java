@@ -5,6 +5,7 @@ import god.ig.common.constant.CommonConstants;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.common.model.AsyncTaskStatus;
+import god.ig.modules.interview.model.HistoricalQuestion;
 import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.repository.InterviewAnswerRepository;
@@ -18,9 +19,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 
@@ -38,6 +41,8 @@ public class InterviewPersistenceService {
     private final ResumeRepository resumeRepository;
     private final InterviewAnswerRepository answerRepository;
     private final InterviewSessionRepository sessionRepository;
+
+    private static final int MAX_HISTORICAL_QUESTIONS = 60;
 
     /**
      * 保存新的面试会话（支持可选简历）
@@ -327,5 +332,69 @@ public class InterviewPersistenceService {
         } else {
             throw new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND);
         }
+    }
+
+    /**
+     * 获取历史提问列表（结构化，按分类压缩用）。
+     * 有 resumeId 时精确匹配 resumeId + skillId；无 resumeId 时按 skillId 查全部（通用模式兜底）。
+     */
+    public List<HistoricalQuestion> getHistoricalQuestions(String skillId, Long resumeId) {
+        List<InterviewSessionEntity> sessions;
+        if (resumeId != null) {
+            sessions = sessionRepository.findTop10ByResumeIdAndSkillIdOrderByCreatedAtDesc(resumeId, skillId);
+        } else {
+            sessions = sessionRepository.findTop10BySkillIdOrderByCreatedAtDesc(skillId);
+        }
+
+        log.info("加载历史题目: skillId={}, resumeId={}, 查到 {} 个历史会话", skillId, resumeId, sessions.size());
+
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        List<HistoricalQuestion> result = sessions.stream()
+                .map(InterviewSessionEntity::getQuestionsJson)
+                .filter(json -> json != null && !json.isEmpty())
+                .flatMap(json -> {
+                    try {
+                        List<InterviewQuestionVO> questions = objectMapper.readValue(json,
+                                new TypeReference<>() {
+                                });
+                        return questions.stream()
+                                .filter(q -> !q.isFollowUp())
+                                .map(q -> new HistoricalQuestion(q.question(), q.type(), q.topicSummary()));
+                    } catch (Exception e) {
+                        log.error("解析历史问题JSON失败", e);
+                        return java.util.stream.Stream.empty();
+                    }
+                })
+                .filter(hq -> seen.add(hq.question()))
+                .limit(MAX_HISTORICAL_QUESTIONS)
+                .toList();
+
+        log.info("历史题目加载完成: 去重后 {} 道主问题，按分类: {}", result.size(),
+                result.stream().collect(java.util.stream.Collectors.groupingBy(
+                        hq -> hq.type() != null ? hq.type() : "GENERAL",
+                        java.util.stream.Collectors.counting())));
+
+        return result;
+    }
+
+    /**
+     * 删除简历的所有面试会话
+     * 由于InterviewSessionEntity设置了cascade = CascadeType.ALL, orphanRemoval = true
+     * 删除会话会自动删除关联的答案
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteSessionsByResumeId(Long resumeId) {
+        List<InterviewSessionEntity> sessions = sessionRepository.findByResumeIdOrderByCreatedAtDesc(resumeId);
+        if (!sessions.isEmpty()) {
+            sessionRepository.deleteAll(sessions);
+            log.info("已删除 {} 个面试会话（包含所有答案）", sessions.size());
+        }
+    }
+
+    /**
+     * 获取简历的所有面试记录
+     */
+    public List<InterviewSessionEntity> findByResumeId(Long resumeId) {
+        return sessionRepository.findByResumeIdOrderByCreatedAtDesc(resumeId);
     }
 }

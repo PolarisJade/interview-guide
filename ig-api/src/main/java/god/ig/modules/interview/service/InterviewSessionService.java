@@ -11,6 +11,7 @@ import god.ig.infrastructure.redis.RedisService;
 import god.ig.modules.interview.dto.CreateInterviewRequest;
 import god.ig.modules.interview.dto.SubmitAnswerRequest;
 import god.ig.modules.interview.listener.EvaluateStreamProducer;
+import god.ig.modules.interview.model.HistoricalQuestion;
 import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
@@ -372,11 +373,20 @@ public class InterviewSessionService {
         log.info("创建新面试会话: {}, skill: {}, difficulty: {}, questionCount: {}, resumeId: {}",
                 sessionId, skillId, difficulty, request.questionCount(), request.resumeId());
 
-        // TODO 获取历史问题（通用模式按 skillId 查询，有简历时按 resumeId + skillId 精确匹配）
+        // 获取历史问题（通用模式按 skillId 查询，有简历时按 resumeId + skillId 精确匹配）
+        List<HistoricalQuestion> historicalQuestions =
+                interviewPersistenceService.getHistoricalQuestions(skillId, request.resumeId());
 
-        // TODO 基于 Skill 生成面试问题
-        List<InterviewQuestionVO> questions = interviewQuestionService.generateQuestions(
-                request.resumeId()
+        // 基于 Skill 生成面试问题
+        List<InterviewQuestionVO> questions = interviewQuestionService.generateQuestionsBySkill(
+                request.llmProvider(),
+                skillId,
+                difficulty,
+                request.resumeText(),
+                request.questionCount(),
+                historicalQuestions,
+                request.customCategories(),
+                request.jdText()
         );
 
         if (requestId != null) {

@@ -160,7 +160,7 @@ public class InterviewController {
      * 查找未完成的面试会话
      * GET /api/interview/sessions/unfinished/{resumeId}
      */
-    @GetMapping("/api/interview/sessions/unfinished/{resumeId}")
+    @GetMapping("/sessions/unfinished/{resumeId}")
     public Result<InterviewSessionVO> findUnfinishedSession(@PathVariable Long resumeId) {
         return Result.success(interviewSessionService.findUnfinishedSessionOrThrow(resumeId));
     }

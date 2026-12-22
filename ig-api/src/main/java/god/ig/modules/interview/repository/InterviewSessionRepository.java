@@ -28,4 +28,19 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
      * 查找所有面试会话（按创建时间倒序）
      */
     List<InterviewSessionEntity> findAllByOrderByCreatedAtDesc();
+
+    /**
+     * 根据 resumeId + skillId 查找最近的面试记录（精确匹配）
+     */
+    List<InterviewSessionEntity> findTop10ByResumeIdAndSkillIdOrderByCreatedAtDesc(Long resumeId, String skillId);
+
+    /**
+     * 根据 skillId 查找最近的面试记录（用于通用模式历史题去重）
+     */
+    List<InterviewSessionEntity> findTop10BySkillIdOrderByCreatedAtDesc(String skillId);
+
+    /**
+     * 根据简历ID查找所有面试记录
+     */
+    List<InterviewSessionEntity> findByResumeIdOrderByCreatedAtDesc(Long resumeId);
 }

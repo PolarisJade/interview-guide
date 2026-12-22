@@ -3,6 +3,7 @@ package god.ig.infrastructure.mapper;
 import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
 import god.ig.modules.interview.vo.InterviewDetailVO;
+import god.ig.modules.interview.vo.InterviewHistoryItemVO;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.ReportingPolicy;
@@ -58,6 +59,34 @@ public interface InterviewMapper {
     ) {
         return entities.stream()
                 .map(e -> toAnswerDetailVO(e, keyPointsExtractor.apply(e)))
+                .toList();
+    }
+
+    // ========== 面试历史列表项映射 ==========
+
+    /**
+     * InterviewSessionEntity 转换为面试历史列表项 DTO
+     */
+    default InterviewHistoryItemVO toInterviewHistoryItem(InterviewSessionEntity session) {
+        return new InterviewHistoryItemVO(
+                session.getId(),
+                session.getSessionId(),
+                session.getTotalQuestions(),
+                session.getStatus().toString(),
+                session.getEvaluateStatus() != null ? session.getEvaluateStatus().name() : null,
+                session.getEvaluateError(),
+                session.getOverallScore(),
+                session.getCreatedAt(),
+                session.getCompletedAt()
+        );
+    }
+
+    /**
+     * 批量转换面试历史
+     */
+    default List<InterviewHistoryItemVO> toInterviewHistoryList(List<InterviewSessionEntity> sessions) {
+        return sessions.stream()
+                .map(this::toInterviewHistoryItem)
                 .toList();
     }
 }

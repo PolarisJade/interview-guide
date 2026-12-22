@@ -1,33 +1,21 @@
 package god.ig.modules.interview.service;
 
-import god.ig.common.ai.LlmProviderRegistry;
 import god.ig.common.evaluation.EvaluationReport;
 import god.ig.common.evaluation.QaRecord;
 import god.ig.common.evaluation.UnifiedEvaluationService;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.common.log.ErrorLogSanitizer;
-import god.ig.modules.interview.model.InterviewAnswerEntity;
 import god.ig.modules.interview.model.InterviewSessionEntity;
-import god.ig.modules.interview.repository.InterviewAnswerRepository;
 import god.ig.modules.interview.skill.InterviewSkillService;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
 import god.ig.modules.interview.vo.InterviewReportVO;
-import god.ig.modules.resume.model.ResumeEntity;
-import god.ig.modules.resume.repository.ResumeRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 文字面试答案评估服务
@@ -41,64 +29,6 @@ public class AnswerEvaluationService {
     private final InterviewSkillService skillService;
     private final InterviewPersistenceService persistenceService;
     private final UnifiedEvaluationService unifiedEvaluationService;
-
-    private final ObjectMapper objectMapper;
-    private final InterviewAnswerRepository answerRepository;
-    private final ResumeRepository resumeRepository;
-    private final LlmProviderRegistry llmProviderRegistry;
-
-    public InterviewReportVO evaluateInterview(String sessionId) {
-        InterviewSessionEntity session = persistenceService.findBySessionId(sessionId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.INTERVIEW_SESSION_NOT_FOUND));
-
-        if (session.getStatus() != InterviewSessionEntity.SessionStatus.COMPLETED) {
-            throw new BusinessException(ErrorCode.INTERVIEW_NOT_COMPLETED);
-        }
-
-        if (!StringUtils.hasText(session.getQuestionsJson())) {
-            throw new BusinessException(ErrorCode.INTERVIEW_EVALUATION_FAILED, "会话没有题目记录");
-        }
-
-        List<InterviewQuestionVO> questions;
-        try {
-            questions = objectMapper.readValue(
-                    session.getQuestionsJson(),
-                    new TypeReference<>() {}
-            );
-        } catch (JacksonException e) {
-            throw new BusinessException(ErrorCode.INTERVIEW_EVALUATION_FAILED, "会话题目解析失败", e);
-        }
-
-        if (questions == null || questions.isEmpty()) {
-            throw new BusinessException(ErrorCode.INTERVIEW_EVALUATION_FAILED, "会话没有题目记录");
-        }
-
-        Map<Integer, String> answersByIndex = new HashMap<>();
-        for (InterviewAnswerEntity answer :
-                answerRepository.findBySession_SessionIdOrderByQuestionIndex(sessionId)) {
-            answersByIndex.put(answer.getQuestionIndex(), answer.getUserAnswer());
-        }
-
-        List<InterviewQuestionVO> answeredQuestions = new ArrayList<>(questions.size());
-        for (InterviewQuestionVO question : questions) {
-            String answer = answersByIndex.get(question.questionIndex());
-            if (!StringUtils.hasText(answer)) {
-                throw new BusinessException(ErrorCode.INTERVIEW_NOT_COMPLETED,
-                        "题号 " + question.questionIndex() + " 缺少作答");
-            }
-            answeredQuestions.add(question.withAnswer(answer));
-        }
-
-        String resumeText = session.getResumeId() == null ? ""
-                : resumeRepository.findById(session.getResumeId())
-                .map(ResumeEntity::getResumeText)
-                .orElse("");
-
-        return evaluateInterview(
-                llmProviderRegistry.getPlainChatClient(session.getLlmProvider()),
-                sessionId, resumeText, answeredQuestions
-        );
-    }
 
     /**
      * 评估完整面试并生成报告

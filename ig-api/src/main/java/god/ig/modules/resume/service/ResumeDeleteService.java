@@ -3,6 +3,7 @@ package god.ig.modules.resume.service;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.infrastructure.file.FileStorageService;
+import god.ig.modules.interview.service.InterviewPersistenceService;
 import god.ig.modules.resume.model.ResumeEntity;
 import god.ig.modules.resume.repository.ResumeRepository;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ public class ResumeDeleteService {
     private final ResumeRepository resumeRepository;
     private final ResumePersistenceService resumePersistenceService;
     private final FileStorageService fileStorageService;
+    private final InterviewPersistenceService interviewPersistenceService;
 
     /**
      * 删除简历
@@ -40,7 +42,8 @@ public class ResumeDeleteService {
             log.warn("删除存储文件失败，继续删除数据库记录: {}", e.getMessage());
         }
 
-        //TODO 2. 删除面试会话记录
+        //2. 删除面试会话记录
+        interviewPersistenceService.deleteSessionsByResumeId(id);
 
         // 3. 删除数据库记录（包括分析记录）
         resumePersistenceService.deleteResume(id);
