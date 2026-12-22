@@ -46,7 +46,9 @@ public class AnswerEvaluationService {
                     .map(q -> new QaRecord(
                             q.questionIndex(),
                             q.question(), q.category(),
-                            q.userAnswer()
+                            q.userAnswer(),
+                            q.isFollowUp(),
+                            q.parentQuestionIndex()
                     )).toList();
 
             // 获取参考上下文

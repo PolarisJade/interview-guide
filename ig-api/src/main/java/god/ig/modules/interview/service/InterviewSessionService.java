@@ -193,6 +193,8 @@ public class InterviewSessionService {
         // 更新数据库状态
         try {
             interviewPersistenceService.updateSessionStatus(sessionId, InterviewSessionEntity.SessionStatus.COMPLETED);
+            // 设置评估状态
+            interviewPersistenceService.updateEvaluateStatus(sessionId, AsyncTaskStatus.PENDING, null);
         } catch (Exception e) {
             log.warn("更新会话状态失败：{}", e.getMessage());
         }

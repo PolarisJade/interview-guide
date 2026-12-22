@@ -91,7 +91,7 @@ public class InterviewSkillService {
 
         for (Resource resource : resources) {
             String skillId = extractSkillId(resource);
-            if (skillId == null || "_shared".equals(skillId)) {
+            if (skillId == null || "skills/_shared".equals(skillId)) {
                 continue;
             }
 

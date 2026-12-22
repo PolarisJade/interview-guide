@@ -8,17 +8,21 @@ import god.ig.common.constant.CommonConstants;
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
 import god.ig.common.log.ErrorLogSanitizer;
+import god.ig.modules.interview.config.InterviewQuestionProperties;
 import god.ig.modules.interview.model.HistoricalQuestion;
 import god.ig.modules.interview.skill.InterviewSkillService;
 import god.ig.modules.interview.vo.InterviewQuestionVO;
-import lombok.RequiredArgsConstructor;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 import god.ig.modules.interview.skill.InterviewSkillService.SkillDTO;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -26,17 +30,16 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class InterviewQuestionService {
 
     private final LlmProviderRegistry llmProviderRegistry;
     private final StructuredOutputInvoker structuredOutputInvoker;
     private final ExecutorService questionExecutor;
-    private final int followUpCount;
     private final PromptSanitizer promptSanitizer;
     private final BeanOutputConverter<QuestionListDTO> outputConverter;
 
@@ -48,7 +51,10 @@ public class InterviewQuestionService {
     private final InterviewSkillService skillService;
 
     private static final String DEFAULT_QUESTION_TYPE = "GENERAL";
+    private static final int MAX_FOLLOW_UP_COUNT = 2;
     private static final double RESUME_QUESTION_RATIO = 0.6;
+    private final int followUpCount;
+
     private static final Map<String, String> DIFFICULTY_DESCRIPTIONS = Map.of(
             "junior", "校招/0-1年经验。考察基础概念和简单应用。",
             "mid", "1-3年经验。考察原理理解和实战经验。",
@@ -72,6 +78,26 @@ public class InterviewQuestionService {
         - 问题表述应与简历无关，直接考察该方向的技术能力
         """;
 
+    public InterviewQuestionService(
+            StructuredOutputInvoker structuredOutputInvoker,
+            InterviewSkillService skillService,
+            InterviewQuestionProperties properties,
+            ResourceLoader resourceLoader,
+            LlmProviderRegistry llmProviderRegistry,
+            PromptSanitizer promptSanitizer) throws IOException {
+        this.structuredOutputInvoker = structuredOutputInvoker;
+        this.skillService = skillService;
+        this.llmProviderRegistry = llmProviderRegistry;
+        this.promptSanitizer = promptSanitizer;
+        this.questionExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        this.skillSystemPromptTemplate = loadTemplate(resourceLoader, properties.getQuestionSystemPromptPath());
+        this.skillUserPromptTemplate = loadTemplate(resourceLoader, properties.getQuestionUserPromptPath());
+        this.resumeSystemPromptTemplate = loadTemplate(resourceLoader, properties.getResumeQuestionSystemPromptPath());
+        this.resumeUserPromptTemplate = loadTemplate(resourceLoader, properties.getResumeQuestionUserPromptPath());
+        this.outputConverter = new BeanOutputConverter<>(QuestionListDTO.class);
+        this.followUpCount = Math.max(0, Math.min(properties.getFollowUpCount(), MAX_FOLLOW_UP_COUNT));
+    }
+
     private record QuestionListDTO(List<QuestionDTO> questions) {}
 
     public record QuestionDTO(
@@ -83,6 +109,14 @@ public class InterviewQuestionService {
     ) {}
 
 
+    private static PromptTemplate loadTemplate(ResourceLoader loader, String location) throws IOException {
+        return new PromptTemplate(loader.getResource(location).getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    @PreDestroy
+    void destroy() {
+        questionExecutor.shutdownNow();
+    }
 
     public List<InterviewQuestionVO> generateQuestionsBySkill(
             String llmProvider,
