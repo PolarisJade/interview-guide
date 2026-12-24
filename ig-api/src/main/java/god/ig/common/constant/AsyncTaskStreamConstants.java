@@ -110,4 +110,29 @@ public final class AsyncTaskStreamConstants {
          */
         public static final String FIELD_SESSION_ID = "sessionId";
     }
+
+
+    // ========== 知识库向量化 Stream 配置 ==========
+
+    public static final class KnowledgeBase {
+        /**
+         * 知识库向量化 Stream Key
+         */
+        public static final String KB_VECTORIZE_STREAM_KEY = "knowledgebase:vectorize:stream";
+
+        /**
+         * 知识库向量化 Consumer Group 名称
+         */
+        public static final String KB_VECTORIZE_GROUP_NAME = "vectorize-group";
+
+        /**
+         * 知识库向量化 Consumer 名称前缀
+         */
+        public static final String KB_VECTORIZE_CONSUMER_PREFIX = "vectorize-consumer-";
+
+        /**
+         * 知识库ID字段
+         */
+        public static final String FIELD_KB_ID = "kbId";
+    }
 }

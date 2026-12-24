@@ -59,6 +59,20 @@ public class FileStorageService {
     }
 
     /**
+     * 删除知识库文件
+     */
+    public void deleteKnowledgeBase(String fileKey) {
+        deleteFile(fileKey);
+    }
+
+    /**
+     * 上传知识库文件
+     */
+    public String uploadKnowledgeBase(MultipartFile file) {
+        return uploadFile(file, "knowledgebases");
+    }
+
+    /**
      * 通用文件删除方法
      */
     private void deleteFile(String fileKey) {
@@ -69,7 +83,7 @@ public class FileStorageService {
         }
 
         // 检查文件是否存在，避免不必要的删除操作
-        if (!fileExists(fileKey)) {
+        if (fileExists(fileKey)) {
             log.warn("文件不存在，跳过删除: {}", fileKey);
             return;
         }
@@ -180,12 +194,12 @@ public class FileStorageService {
                     .key(fileKey)
                     .build();
             s3Client.headObject(headRequest);
-            return true;
-        } catch (NoSuchKeyException e) {
             return false;
+        } catch (NoSuchKeyException e) {
+            return true;
         } catch (S3Exception e) {
             log.warn("检查文件存在性失败: {} - {}", fileKey, e.getMessage());
-            return false;
+            return true;
         }
     }
 
@@ -259,7 +273,7 @@ public class FileStorageService {
      * @return 文件字节数组
      */
     public byte[] downloadFile(String fileKey) {
-        if (!fileExists(fileKey)) {
+        if (fileExists(fileKey)) {
             throw new BusinessException(ErrorCode.STORAGE_DOWNLOAD_FAILED, "文件不存在：" + fileKey);
         }
 
