@@ -2,8 +2,10 @@ package god.ig.modules.knowledgebase.service;
 
 import god.ig.common.exception.BusinessException;
 import god.ig.common.exception.ErrorCode;
+import god.ig.modules.knowledgebase.enums.VectorStatus;
 import god.ig.modules.knowledgebase.model.KnowledgeBaseEntity;
 import god.ig.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import god.ig.modules.knowledgebase.repository.VectorRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -11,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 知识库持久化服务
@@ -22,6 +25,7 @@ import java.util.Map;
 public class KnowledgeBasePersistenceService {
 
     private final KnowledgeBaseRepository knowledgeBaseRepository;
+    private final VectorRepository vectorRepository;
 
     /**
      * 保存新知识库元数据到数据库
@@ -80,6 +84,61 @@ public class KnowledgeBasePersistenceService {
                 "message", "检测到重复文件，已返回现有知识库",
                 "duplicate", true
         );
+    }
+
+    /**
+     * 在锁定知识库行后校验执行代次，并原子提升临时向量与写入配置快照。
+     * Embedding 已在调用前完成，不会进入本数据库事务。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void activateVectorJobAndUpdateSnapshot(Long knowledgeBaseId, String attemptId,
+                                                   String jobId, int chunkCount,
+                                                   String vectorConfig) {
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(knowledgeBaseId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
+        if (kb.getVectorStatus() != VectorStatus.PROCESSING
+                || !Objects.equals(kb.getVectorAttemptId(), attemptId)) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
+                    "向量化任务执行权已失效");
+        }
+        vectorRepository.deleteByKnowledgeBaseId(knowledgeBaseId);
+        vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
+        kb.setChunkCount(chunkCount);
+        kb.setVectorConfig(vectorConfig);
+        kb.setVectorizedAt(java.time.LocalDateTime.now());
+        kb.setVectorUpdatedAt(java.time.LocalDateTime.now());
+        knowledgeBaseRepository.save(kb);
+    }
+
+    /**
+     * 向量化成功后的快照更新（独立短事务调用方保证）：Chunk 数、策略 JSON、完成时间。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateVectorizationSnapshot(Long knowledgeBaseId, int chunkCount, String vectorConfig) {
+        knowledgeBaseRepository.findById(knowledgeBaseId).ifPresent(kb -> {
+            kb.setChunkCount(chunkCount);
+            kb.setVectorConfig(vectorConfig);
+            kb.setVectorizedAt(java.time.LocalDateTime.now());
+            kb.setVectorUpdatedAt(java.time.LocalDateTime.now());
+            knowledgeBaseRepository.save(kb);
+        });
+    }
+
+    /**
+     * 更新知识库向量化状态为 PENDING
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateVectorStatusToPending(Long kbId) {
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findById(kbId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "知识库不存在"));
+
+        kb.setVectorStatus(VectorStatus.PENDING);
+        kb.setVectorError(null);
+        kb.setVectorAttemptId(null);
+        kb.setVectorUpdatedAt(java.time.LocalDateTime.now());
+        knowledgeBaseRepository.save(kb);
+
+        log.info("知识库向量化状态已更新为 PENDING: kbId={}", kbId);
     }
 
 

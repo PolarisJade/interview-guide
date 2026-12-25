@@ -2,9 +2,11 @@ package god.ig.modules.knowledgebase;
 
 import god.ig.common.result.Result;
 import god.ig.modules.knowledgebase.enums.VectorStatus;
+import god.ig.modules.knowledgebase.service.KnowledgeBaseDeleteService;
 import god.ig.modules.knowledgebase.service.KnowledgeBaseListService;
 import god.ig.modules.knowledgebase.service.KnowledgeBaseUploadService;
 import god.ig.modules.knowledgebase.vo.KnowledgeBaseListItemVO;
+import god.ig.modules.knowledgebase.vo.KnowledgeBaseStatsVO;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +29,7 @@ public class KnowledgeBaseController {
 
     private final KnowledgeBaseUploadService uploadService;
     private final KnowledgeBaseListService listService;
+    private final KnowledgeBaseDeleteService deleteService;
 
 
     /**
@@ -49,6 +52,53 @@ public class KnowledgeBaseController {
         return Result.success(listService.listKnowledgeBases(status, sortBy));
     }
 
+    /**
+     * 获取知识库详情
+     */
+    @GetMapping("/{id}")
+    public Result<KnowledgeBaseListItemVO> getKnowledgeBase(@PathVariable Long id) {
+        return listService.getKnowledgeBase(id)
+                .map(Result::success)
+                .orElse(Result.error("知识库不存在"));
+    }
+
+
+    // ========== 分类管理 API ==========
+
+    /**
+     * 获取所有分类
+     */
+    @GetMapping("/api/knowledgebase/categories")
+    public Result<List<String>> getAllCategories() {
+        return Result.success(listService.getAllCategories());
+    }
+
+    /**
+     * 根据分类获取知识库列表
+     */
+    @GetMapping("/api/knowledgebase/category/{category}")
+    public Result<List<KnowledgeBaseListItemVO>> getByCategory(@PathVariable String category) {
+        return Result.success(listService.listByCategory(category));
+    }
+
+    /**
+     * 获取未分类的知识库
+     */
+    @GetMapping("/api/knowledgebase/uncategorized")
+    public Result<List<KnowledgeBaseListItemVO>> getUncategorized() {
+        return Result.success(listService.listByCategory(null));
+    }
+
+    /**
+     * 更新知识库分类
+     */
+    @PutMapping("/api/knowledgebase/{id}/category")
+    public Result<Void> updateCategory(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        listService.updateCategory(id, body.get("category"));
+        return Result.success(null);
+    }
+
+
     // ========== 上传下载 API ==========
 
     /**
@@ -63,4 +113,36 @@ public class KnowledgeBaseController {
     }
 
 
+    // ========== 搜索 API ==========
+
+    /**
+     * 搜索知识库
+     */
+    @GetMapping("/api/knowledgebase/search")
+    public Result<List<KnowledgeBaseListItemVO>> search(@RequestParam("keyword") String keyword) {
+        return Result.success(listService.search(keyword));
+    }
+
+    // ========== 统计 API ==========
+
+    /**
+     * 获取知识库统计信息
+     */
+    @GetMapping("/api/knowledgebase/stats")
+    public Result<KnowledgeBaseStatsVO> getStatistics() {
+        return Result.success(listService.getStatistics());
+    }
+
+
+    // ========== 向量化管理 API ==========
+
+    /**
+     * 重新向量化知识库（手动重试）
+     * 用于向量化失败后的重试
+     */
+    @PostMapping("/api/knowledgebase/{id}/revectorize")
+    public Result<Void> reVectorize(@PathVariable Long id) {
+        uploadService.reVectorize(id);
+        return Result.success(null);
+    }
 }

@@ -1,5 +1,7 @@
 package god.ig.modules.knowledgebase.service;
 
+import god.ig.common.exception.BusinessException;
+import god.ig.common.exception.ErrorCode;
 import god.ig.infrastructure.file.FileHashService;
 import god.ig.infrastructure.file.FileStorageService;
 import god.ig.infrastructure.file.FileValidationService;
@@ -108,6 +110,35 @@ public class KnowledgeBaseUploadService {
                 "message", enqueueAccepted ? "" : "文件已保存，但任务投递失败，可在管理页重试",
                 "duplicate", false
         );
+    }
+
+    /**
+     * 重新向量化知识库（手动重试）
+     * 只投递知识库 ID，正文由消费者从 MinIO 下载解析
+     *
+     * @param kbId 知识库ID
+     */
+    public void reVectorize(Long kbId) {
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findById(kbId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "知识库不存在"));
+
+        if (kb.getStorageKey() == null || kb.getStorageKey().trim().isEmpty()
+                || kb.getOriginalFilename() == null || kb.getOriginalFilename().trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "知识库缺少存储信息，无法重新向量化");
+        }
+
+        log.info("开始重新向量化知识库: kbId={}", kbId);
+
+        // 1. 更新状态为 PENDING 并清零自动恢复计数（手动重试重新获得完整恢复额度）
+        persistenceService.updateVectorStatusToPending(kbId);
+        knowledgeBaseRepository.resetVectorRecoveryCount(kbId);
+
+        // 2. 发送向量化任务到 Stream；投递失败必须让调用方感知，不能只写日志
+        if (!vectorizeStreamProducer.sendVectorizeTask(kbId)) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务投递失败，请稍后重试");
+        }
+
+        log.info("重新向量化任务已发送: kbId={}", kbId);
     }
 
 

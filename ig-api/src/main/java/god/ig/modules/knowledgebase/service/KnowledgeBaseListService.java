@@ -1,15 +1,20 @@
 package god.ig.modules.knowledgebase.service;
 
+import god.ig.common.exception.BusinessException;
+import god.ig.common.exception.ErrorCode;
 import god.ig.infrastructure.mapper.KnowledgeBaseMapper;
 import god.ig.modules.knowledgebase.enums.VectorStatus;
 import god.ig.modules.knowledgebase.model.KnowledgeBaseEntity;
 import god.ig.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import god.ig.modules.knowledgebase.vo.KnowledgeBaseListItemVO;
+import god.ig.modules.knowledgebase.vo.KnowledgeBaseStatsVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 知识库查询服务
@@ -25,6 +30,13 @@ public class KnowledgeBaseListService {
     private final KnowledgeBaseMapper knowledgeBaseMapper;
 
 
+
+    /**
+     * 获取所有知识库列表（保持向后兼容）
+     */
+    public List<KnowledgeBaseListItemVO> listKnowledgeBases() {
+        return listKnowledgeBases(null, null);
+    }
 
     /**
      * 获取知识库列表（支持状态过滤和排序）
@@ -50,6 +62,80 @@ public class KnowledgeBaseListService {
         }
 
         return knowledgeBaseMapper.toListItemVOList(entities);
+    }
+
+    /**
+     * 根据ID获取知识库详情
+     */
+    public Optional<KnowledgeBaseListItemVO> getKnowledgeBase(Long id) {
+        return knowledgeBaseRepository.findById(id)
+                .map(knowledgeBaseMapper::toListItemVO);
+    }
+
+    // ========== 分类管理 ==========
+
+    /**
+     * 获取所有分类
+     */
+    public List<String> getAllCategories() {
+        return knowledgeBaseRepository.findAllCategories();
+    }
+
+    /**
+     * 根据分类获取知识库列表
+     */
+    public List<KnowledgeBaseListItemVO> listByCategory(String category) {
+        List<KnowledgeBaseEntity> entities;
+        if (category == null || category.isBlank()) {
+            entities = knowledgeBaseRepository.findByCategoryIsNullOrderByUploadedAtDesc();
+        } else {
+            entities = knowledgeBaseRepository.findByCategoryOrderByUploadedAtDesc(category);
+        }
+        return knowledgeBaseMapper.toListItemVOList(entities);
+    }
+
+    /**
+     * 更新知识库分类
+     */
+    @Transactional
+    public void updateCategory(Long id, String category) {
+        KnowledgeBaseEntity entity = knowledgeBaseRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在"));
+        entity.setCategory(category != null && !category.isBlank() ? category : null);
+        knowledgeBaseRepository.save(entity);
+        log.info("更新知识库分类: id={}, category={}", id, category);
+    }
+
+
+    // ========== 搜索功能 ==========
+
+    /**
+     * 按关键词搜索知识库
+     */
+    public List<KnowledgeBaseListItemVO> search(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return listKnowledgeBases();
+        }
+        return knowledgeBaseMapper.toListItemVOList(
+                knowledgeBaseRepository.searchByKeyword(keyword.trim())
+        );
+    }
+
+    // ========== 统计功能 ==========
+
+    /**
+     * 获取知识库统计信息
+     * 总提问次数从用户消息数统计，确保多知识库提问只算一次
+     */
+    public KnowledgeBaseStatsVO getStatistics() {
+        return new KnowledgeBaseStatsVO(
+                knowledgeBaseRepository.count(),
+                // TODO ragChatMessageRepository.countByType(MessageType.USER),  // 真正的提问次数
+                0,
+                knowledgeBaseRepository.sumAccessCount(),
+                knowledgeBaseRepository.countByVectorStatus(VectorStatus.COMPLETED),
+                knowledgeBaseRepository.countByVectorStatus(VectorStatus.PROCESSING)
+        );
     }
 
 
